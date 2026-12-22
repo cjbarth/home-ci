@@ -81,10 +81,10 @@ from another computer instead, see Set up a host over SSH.
    questions:
    - *Did you already make the App on another computer?* Answer `n` the
      first time.
-   - *Do the repositories belong to someone else's account or to an
-     organization, too?* Type their names, for example your organization
-     or a friend's account, or press Enter if the repositories are all
-     yours.
+   - *Will home-ci also run jobs for another account's or an
+     organization's repositories?* Answer `n` if the repositories are all
+     yours. Answer `y` to type the other names, for example your
+     organization or a friend's account.
 
    Your browser opens GitHub's form with the permissions that home-ci
    needs: select Create GitHub App. GitHub then asks where to install it:

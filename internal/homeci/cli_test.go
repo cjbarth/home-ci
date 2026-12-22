@@ -413,8 +413,8 @@ func TestTheMenuAsksWhoseRepositoriesTheAppServes(t *testing.T) {
 	launch = func(args ...string) int { launched = args; return 0 }
 	t.Cleanup(func() { launch = saved })
 	for input, want := range map[string][]string{
-		"n\n\n":           {"create-app"},
-		"n\nRickyb1194\n": {"create-app", "--public", "--owner", "Rickyb1194"},
+		"n\n\n":              {"create-app"},
+		"n\ny\nRickyb1194\n": {"create-app", "--public", "--owner", "Rickyb1194"},
 		"y\n42\n\"C:\\Users\\me\\Downloads\\github-app.pem\" \nme Rickyb1194\n": {"configure-github", "--app-id", "42",
 			"--private-key", `C:\Users\me\Downloads\github-app.pem`, "--owner", "me", "--owner", "Rickyb1194"},
 	} {

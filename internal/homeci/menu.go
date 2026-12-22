@@ -287,19 +287,24 @@ func (m *menu) configureGitHub() error {
 		return err
 	}
 	if !made {
-		others, err := m.input(wrap("Do the repositories belong to someone else's account or to an organization, "+
-			"too? Type each name, separated by spaces, or press Enter for only your own:") + " ")
+		args := []string{"create-app"}
+		more, err := m.yes("Will home-ci also run jobs for another account's or an organization's repositories?")
 		if err != nil {
 			return err
 		}
-		args := []string{"create-app"}
-		if names := strings.Fields(others); len(names) > 0 {
-			args = append(args, "--public")
-			for _, name := range names {
-				args = append(args, "--owner", name)
+		if more {
+			others, err := m.input(wrap("Type their names, separated by spaces:") + " ")
+			if err != nil {
+				return err
 			}
-			fmt.Fprintln(m.out, wrap("The App is then public, so that their owners can install it. home-ci still "+
-				"runs only the jobs of the accounts that you named."))
+			if names := strings.Fields(others); len(names) > 0 {
+				args = append(args, "--public")
+				for _, name := range names {
+					args = append(args, "--owner", name)
+				}
+				fmt.Fprintln(m.out, wrap("The App is then public, so that their owners can install it. home-ci "+
+					"runs the jobs of your account and of these accounts, and of no others."))
+			}
 		}
 		fmt.Fprintln(m.out, wrap("Your browser opens GitHub. Sign in if it asks, and select Create GitHub App. "+
 			"Then GitHub asks where to install it: choose your account and the repositories whose jobs to run."))
