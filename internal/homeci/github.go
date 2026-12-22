@@ -347,8 +347,8 @@ func (g *GitHub) installation(owner, jwt string) (int64, error) {
 		if owns == "" {
 			owns = "its owner"
 		}
-		hint = fmt.Sprintf("The owner of %s installs it at %s. A private App installs only on %s: to serve another "+
-			"account, make the App public in its settings (Advanced)", owner, install, owns)
+		hint = fmt.Sprintf("The owner of %s installs it at %s. If the App is private, only %s can install it: "+
+			"make it public in its settings (Advanced)", owner, install, owns)
 	}
 	slug := str(app, "slug")
 	if slug == "" {

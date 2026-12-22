@@ -249,11 +249,11 @@ func TestCreateAppRunsOnAComputerThatIsNotAHost(t *testing.T) {
 	github := settingsGitHub(settings)
 	flat := strings.Join(strings.Fields(out), " ")
 	if code != 0 || str(github, "app_id") != "42" || strings.Join(stringList(github["owners"]), ",") != "octo,friend" ||
-		!strings.Contains(flat, "This computer does not run jobs. On each computer that does: copy "+
-			filepath.Join(root, "github-app.pem")) || !strings.Contains(flat, "choose 5, answer y, and enter the App ID 42") ||
+		!strings.Contains(flat, "This computer does not run jobs. On each computer that does: 1. Copy "+
+			filepath.Join(root, "github-app.pem")) || !strings.Contains(flat, "choose 5 and answer y. 3. Enter the App ID 42") ||
 		!strings.Contains(flat, "configure-github --app-id 42 --private-key FILE --owner octo --owner friend") ||
-		!strings.Contains(flat, "The owner of friend installs it from the same page") ||
-		!strings.Contains(flat, "Before they install it, tell them") ||
+		!strings.Contains(flat, "## Send this link to the owner of friend https://github.com/apps/home-ci/installations/new") ||
+		!strings.Contains(flat, "Tell them first: - Their jobs") ||
 		!strings.Contains(flat, "Never send the key file to another person") {
 		t.Fatalf("exit %d, %v\n%s", code, settings, out)
 	}
@@ -340,7 +340,7 @@ func guideTest(t *testing.T, records map[string]Record, extra map[string][]strin
 func TestTheStepsLeadFromNothingToReady(t *testing.T) {
 	github := Record{"github": map[string]any{"app_id": "1", "owners": []any{"octo"}}}
 	nothing := nextSteps(guideTest(t, nil, nil), Record{}, "Not installed")
-	if len(nothing) != 2 || !strings.Contains(nothing[0], "create-app") || !strings.Contains(nothing[1], "install ubuntu-x64") {
+	if len(nothing) != 2 || !strings.Contains(nothing[0], "create-app") || !strings.Contains(nothing[1], "choose 1 in the menu") {
 		t.Fatalf("steps %q", nothing)
 	}
 	images := guideTest(t, map[string]Record{"ubuntu-x64": {"name": "hc-base-ubuntu-x64-1", "os": "linux"}}, nil)
@@ -370,7 +370,7 @@ func TestStatusReadsAsText(t *testing.T) {
 		"0.1.0", "0.1.0", 12.34)
 	for _, want := range []string{"home-ci 0.1.0\n", "GitHub: App 1, serving octo", "ubuntu-x64     built",
 		"the next refresh bakes in 1 recorded tool or package", "windows-x64    not built",
-		"Labels of the settings: ci -> ubuntu-x64", "Free space: 12.3 GiB", "Next: Ready."} {
+		"Labels of the settings: ci -> ubuntu-x64", "Free space: 12.3 GiB", "## Next", "- Ready."} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("no %q in\n%s", want, text)
 		}

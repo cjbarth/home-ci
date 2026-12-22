@@ -87,22 +87,19 @@ func nextSteps(ctl *Controller, settings Record, serviceState string) []string {
 			command("create-app")))
 	}
 	if len(bases) == 0 {
-		first := "IMAGE"
-		if images := hostBases(); len(images) > 0 {
-			first = images[0]
-		}
-		steps = append(steps, fmt.Sprintf("Build the images: %s (menu 1). The first build takes hours; %s builds only %s.",
-			command("install"), command("install", first), first))
+		steps = append(steps, fmt.Sprintf("Build the images: choose 1 in the menu (or run %s). The first build "+
+			"takes hours. To build one image first, choose 4.", command("install")))
 	} else if len(owners) > 0 {
 		switch {
 		case exists(ctl.DrainFile):
-			steps = append(steps, fmt.Sprintf("The controller stops after its current job. Start it again: %s (menu 6).",
-				command("start")))
+			steps = append(steps, fmt.Sprintf("The controller stops after its current job. To start it again, "+
+				"choose 6 in the menu (or run %s).", command("start")))
 		case strings.EqualFold(strings.TrimSpace(serviceState), "not installed"):
-			steps = append(steps, fmt.Sprintf("Install the boot service and start the controller: %s (menu 1).",
-				command("install")))
+			steps = append(steps, fmt.Sprintf("Install the boot service and start the controller: choose 1 in the "+
+				"menu (or run %s).", command("install")))
 		case !serviceRunning(serviceState):
-			steps = append(steps, fmt.Sprintf("Start the controller: %s (menu 6).", command("start")))
+			steps = append(steps, fmt.Sprintf("Start the controller: choose 6 in the menu (or run %s).",
+				command("start")))
 		}
 	}
 	if len(steps) == 0 {
@@ -187,8 +184,6 @@ func statusText(ctl *Controller, settings Record, serviceState, version, install
 		lines = append(lines, "Image build: none")
 	}
 	lines = append(lines, fmt.Sprintf("Free space: %.1f GiB", free), "")
-	for _, step := range nextSteps(ctl, settings, serviceState) {
-		lines = append(lines, wrap("Next: "+step))
-	}
+	lines = append(lines, nextText(nextSteps(ctl, settings, serviceState)))
 	return strings.Join(lines, "\n")
 }

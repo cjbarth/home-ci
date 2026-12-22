@@ -213,9 +213,7 @@ func (m *menu) loop() error {
 		}
 		online = false
 		showImages(m.out, rows)
-		for _, step := range nextSteps(ctl, settings, state) {
-			fmt.Fprintln(m.out, "\n"+wrap("Next: "+step))
-		}
+		fmt.Fprintln(m.out, "\n"+nextText(nextSteps(ctl, settings, state)))
 		fmt.Fprintln(m.out, menuOptions)
 		choice, err := m.input("Select: ")
 		if err != nil {
@@ -279,23 +277,26 @@ func (m *menu) loop() error {
 }
 
 func (m *menu) configureGitHub() error {
-	fmt.Fprintln(m.out, "\n"+wrap("home-ci reaches GitHub through a GitHub App of your own. You make it once, "+
-		"on your GitHub account, and each of your computers that runs home-ci uses it. The App lets your "+
-		"computers see the jobs that wait in your repositories, and start a runner for each."))
+	fmt.Fprintln(m.out, "\n"+section("Connect to GitHub")+"\n")
+	fmt.Fprintln(m.out, items(false,
+		"home-ci reaches GitHub through a GitHub App of your own.",
+		"You make the App once, on your GitHub account. Each of your computers that runs home-ci uses it.",
+		"The App lets your computers see the jobs that wait in your repositories, and start a runner for each."))
+	fmt.Fprintln(m.out)
 	made, err := m.yes("Did you already make the App on another computer?")
 	if err != nil {
 		return err
 	}
 	if !made {
 		args := []string{"create-app"}
-		fmt.Fprintln(m.out, wrap("Your browser opens GitHub in a moment. The App is made on the GitHub account "+
-			"that the browser is signed in to, and home-ci runs the jobs of that account's repositories."))
-		more, err := m.yes("Will home-ci also run jobs for another account's or an organization's repositories?")
+		fmt.Fprintln(m.out, "\n"+wrap("The App is made on the GitHub account that your browser is signed in to, "+
+			"and home-ci runs the jobs of that account's repositories.")+"\n")
+		more, err := m.yes("Will home-ci also run the jobs of other accounts or organizations?")
 		if err != nil {
 			return err
 		}
 		if more {
-			others, err := m.input(wrap("Type their names, separated by spaces:") + " ")
+			others, err := m.input("Type their names, separated by spaces: ")
 			if err != nil {
 				return err
 			}
@@ -304,16 +305,21 @@ func (m *menu) configureGitHub() error {
 				for _, name := range names {
 					args = append(args, "--owner", name)
 				}
-				fmt.Fprintln(m.out, wrap("The App is then public, so that their owners can install it. home-ci "+
-					"runs the jobs of your account and of these accounts, and of no others."))
+				fmt.Fprintln(m.out, "\n"+wrap("The App is then public, so that their owners can install it. "+
+					"home-ci runs the jobs of your account and of these accounts, and of no others."))
 			}
 		}
-		fmt.Fprintln(m.out, wrap("Your browser opens GitHub now. Sign in if it asks, with the account to make the "+
-			"App on. You can give the App a name that you recognize, then select Create GitHub App. "+
-			"Then GitHub asks where to install it: choose your account and the repositories whose jobs to run."))
+		fmt.Fprintln(m.out, "\n"+section("Make the App")+"\n")
+		fmt.Fprintln(m.out, "Your browser opens GitHub:")
+		fmt.Fprintln(m.out, items(true,
+			"Sign in if it asks, with the account to make the App on.",
+			"Give the App a name that you recognize, for example home-ci and your account's name.",
+			"Select Create GitHub App."))
+		fmt.Fprintln(m.out)
 		launch(args...)
 		return nil
 	}
+	fmt.Fprintln(m.out, "\n"+section("Use the App of your other computer")+"\n")
 	appID, err := m.input(wrap("The App's ID: the other computer showed it, and the App's page on GitHub shows "+
 		"it as App ID (Enter to cancel):") + " ")
 	if err != nil || appID == "" {

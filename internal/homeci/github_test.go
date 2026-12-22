@@ -379,7 +379,7 @@ func TestAMissingInstallationSaysWhereToInstall(t *testing.T) {
 	_, err := g.Token("octo-less")
 	var notInstalled *NotInstalledError
 	if !errors.As(err, &notInstalled) || !strings.Contains(err.Error(), "https://github.com/apps/home-ci/installations/new") ||
-		!strings.Contains(err.Error(), "make the App public") {
+		!strings.Contains(err.Error(), "make it public") {
 		t.Fatalf("error %v", err)
 	}
 	g, _ = newTestGitHub(t, baseRoutes(map[string]func(map[string]string) answer{"GET /app": app,

@@ -709,34 +709,40 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 	}); err != nil {
 		return nil, err
 	}
-	logInfo("GitHub made the App %s (ID %d) for %s; its key is %s", made.Slug, made.ID, owner, stored)
+	fmt.Println("\n" + section("The App is made") + "\n")
+	fmt.Println(items(false, fmt.Sprintf("Name: %s (App ID %d), on %s", made.Slug, made.ID, owner), "Key file: "+stored))
 	install := made.HTMLURL + "/installations/new"
-	fmt.Println(wrap(fmt.Sprintf("Now install the App on %s, and select the repositories whose jobs to run:", owner)))
+	fmt.Println("\n" + section("Install it on "+owner) + "\n")
+	fmt.Println(wrap("Select the repositories whose jobs to run, then Install:"))
 	browserOpener(install)
 	if client != nil && waitForInstallation(client, owner) {
-		reportReach(client, client.Owners, os.Stdout)
-	}
-	for _, other := range others {
-		fmt.Println(wrap(fmt.Sprintf("The owner of %s installs it from the same page: %s", other, install)))
+		reportReach(client, []string{owner}, os.Stdout)
 	}
 	if len(others) > 0 {
-		fmt.Println(wrap("Before they install it, tell them: their jobs, pull requests too, run on your computers. " +
-			"And the App gets Administration (write) on the repositories that they select: with its key, you can " +
-			"change their settings and collaborators, and delete them."))
+		fmt.Println("\n" + section("Send this link to the owner of "+strings.Join(others, " and ")) + "\n")
+		fmt.Println("  " + install)
+		fmt.Println("\nTell them first:")
+		fmt.Println(items(false, "Their jobs, pull requests too, run on your computers.",
+			"The App gets Administration (write) on the repositories that they select: with its key, you can "+
+				"change their settings and collaborators, and delete them."))
 	}
 	next := []string{"configure-github", "--app-id", fmt.Sprint(made.ID), "--private-key", "FILE"}
 	for _, name := range owners {
 		next = append(next, "--owner", name)
 	}
-	where := "On each of your other computers that runs home-ci: copy "
+	fmt.Println("\n" + section("Your other computers") + "\n")
+	where := "On each of your other computers that runs home-ci:"
 	if ctl == nil {
-		where = "This computer does not run jobs. On each computer that does: copy "
+		where = "This computer does not run jobs. On each computer that does:"
 	}
-	fmt.Println(wrap(fmt.Sprintf("%s%s to it, for example on a USB stick. Then, in home-ci's menu there, choose 5, "+
-		"answer y, and enter the App ID %d, that file, and these accounts: %s. Or run: %s", where, stored, made.ID,
-		strings.Join(owners, " "), command(next...))))
-	fmt.Println(wrap("Never send the key file to another person: with it, they get a token for every account that " +
-		"the App is installed on, yours too. Someone else who runs home-ci on their own computers makes their own App."))
+	fmt.Println(where)
+	fmt.Println(items(true, fmt.Sprintf("Copy %s to it, for example on a USB stick.", stored),
+		"In home-ci's menu there, choose 5 and answer y.",
+		fmt.Sprintf("Enter the App ID %d, that file, and these accounts: %s", made.ID, strings.Join(owners, " "))))
+	fmt.Println("\n" + wrap("Or run there: "+command(next...)))
+	fmt.Println("\n" + wrap("Never send the key file to another person: with it, they get a token for every account "+
+		"that the App is installed on, yours too. Someone else who runs home-ci on their own computers makes "+
+		"their own App."))
 	return client, nil
 }
 
@@ -1049,9 +1055,7 @@ func runCommand(o *options) (int, error) {
 		}
 		fmt.Println("The controller runs at boot and is running now.")
 	}
-	for _, step := range nextSteps(ctl, settings, serviceState()) {
-		fmt.Println(wrap("Next: " + step))
-	}
+	fmt.Println("\n" + nextText(nextSteps(ctl, settings, serviceState())))
 	if len(failed) > 0 || checkFailed {
 		return 1, nil
 	}

@@ -620,6 +620,28 @@ func wrap(text string) string {
 	return strings.Join(lines, "\n")
 }
 
+// section is a Markdown heading, which reads as plain text too.
+func section(title string) string { return "## " + title }
+
+// items is a Markdown list of entries, numbered or with bullets, each wrapped
+// under its own text.
+func items(numbered bool, entries ...string) string {
+	lines := make([]string, len(entries))
+	for i, item := range entries {
+		mark := "- "
+		if numbered {
+			mark = fmt.Sprintf("%d. ", i+1)
+		}
+		lines[i] = hang(mark+item, len(mark))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// nextText is the Next section of what home-ci prints.
+func nextText(steps []string) string {
+	return section("Next") + "\n\n" + items(false, steps...)
+}
+
 // hang wraps one line as wrap does, with its continuations indented by
 // column spaces, as under the second column of a table.
 func hang(line string, column int) string {
