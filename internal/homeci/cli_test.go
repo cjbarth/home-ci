@@ -3,6 +3,7 @@ package homeci
 // The commands: their settings, the onboarding steps, errors and help.
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"os"
@@ -248,7 +249,8 @@ func TestCreateAppRunsOnAComputerThatIsNotAHost(t *testing.T) {
 	github := settingsGitHub(settings)
 	flat := strings.Join(strings.Fields(out), " ")
 	if code != 0 || str(github, "app_id") != "42" || strings.Join(stringList(github["owners"]), ",") != "octo" ||
-		!strings.Contains(flat, "This computer is not a host. On each host, copy "+filepath.Join(root, "github-app.pem")) ||
+		!strings.Contains(flat, "This computer does not run jobs. On each computer that does: copy "+
+			filepath.Join(root, "github-app.pem")) || !strings.Contains(flat, "choose 5, answer y, and enter the App ID 42") ||
 		!strings.Contains(flat, "configure-github --app-id 42 --private-key FILE --owner octo") {
 		t.Fatalf("exit %d, %v\n%s", code, settings, out)
 	}
@@ -402,5 +404,26 @@ func TestTheImageTableWrapsUnderItsStatusColumn(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 3 || len(lines[1]) > lineWidth || lines[2] != strings.Repeat(" ", 33)+"Upstream not checked" {
 		t.Fatalf("table\n%s", out.String())
+	}
+}
+
+func TestTheMenuAsksWhoseRepositoriesTheAppServes(t *testing.T) {
+	var launched []string
+	saved := launch
+	launch = func(args ...string) int { launched = args; return 0 }
+	t.Cleanup(func() { launch = saved })
+	for input, want := range map[string][]string{
+		"n\n\n":           {"create-app"},
+		"n\nRickyb1194\n": {"create-app", "--public", "--owner", "Rickyb1194"},
+		"y\n42\n\"C:\\Users\\me\\Downloads\\github-app.pem\" \nme Rickyb1194\n": {"configure-github", "--app-id", "42",
+			"--private-key", `C:\Users\me\Downloads\github-app.pem`, "--owner", "me", "--owner", "Rickyb1194"},
+	} {
+		launched = nil
+		var out bytes.Buffer
+		m := &menu{in: bufio.NewReader(strings.NewReader(input)), out: &out}
+		must(t, m.configureGitHub())
+		if strings.Join(launched, "|") != strings.Join(want, "|") {
+			t.Fatalf("%q: launched %q\n%s", input, launched, out.String())
+		}
 	}
 }

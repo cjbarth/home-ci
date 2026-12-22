@@ -83,9 +83,8 @@ func nextSteps(ctl *Controller, settings Record, serviceState string) []string {
 	bases, _ := ctl.BaseRecords()
 	var steps []string
 	if len(owners) == 0 {
-		steps = append(steps, fmt.Sprintf("Make the GitHub App and install it on your repositories: %s (menu 5). On "+
-			"a second host, copy the App's key file here and run %s instead.", command("create-app"),
-			command("configure-github")))
+		steps = append(steps, fmt.Sprintf("Connect home-ci to GitHub: choose 5 in the menu (or run %s).",
+			command("create-app")))
 	}
 	if len(bases) == 0 {
 		first := "IMAGE"

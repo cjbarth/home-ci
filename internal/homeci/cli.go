@@ -728,11 +728,13 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 	for _, name := range owners {
 		next = append(next, "--owner", name)
 	}
-	where := "For another host, copy "
+	where := "On each of your other computers that runs home-ci: copy "
 	if ctl == nil {
-		where = "This computer is not a host. On each host, copy "
+		where = "This computer does not run jobs. On each computer that does: copy "
 	}
-	fmt.Println(wrap(fmt.Sprintf("%s%s there and run there: %s", where, stored, command(next...))))
+	fmt.Println(wrap(fmt.Sprintf("%s%s to it, for example on a USB stick. Then, in home-ci's menu there, choose 5, "+
+		"answer y, and enter the App ID %d, that file, and these accounts: %s. Or run: %s", where, stored, made.ID,
+		strings.Join(owners, " "), command(next...))))
 	return client, nil
 }
 

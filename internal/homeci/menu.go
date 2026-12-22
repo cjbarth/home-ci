@@ -145,7 +145,7 @@ const menuOptions = `
 2. Check for image updates
 3. Refresh outdated images
 4. Build or rebuild selected images
-5. Configure GitHub App
+5. Connect to GitHub
 6. Start controller
 7. Stop controller after current job
 8. View logs
@@ -279,24 +279,46 @@ func (m *menu) loop() error {
 }
 
 func (m *menu) configureGitHub() error {
-	create, err := m.yes("Make a new GitHub App with GitHub's form?")
+	fmt.Fprintln(m.out, "\n"+wrap("home-ci connects to GitHub through a GitHub App: you make it once, on your "+
+		"GitHub account, and every computer that runs home-ci uses it. It lets home-ci see the jobs that wait in "+
+		"your repositories, and start a runner for each."))
+	made, err := m.yes("Did you already make the App on another computer?")
 	if err != nil {
 		return err
 	}
-	if create {
-		launch("create-app")
+	if !made {
+		others, err := m.input(wrap("Do the repositories belong to someone else's account or to an organization, "+
+			"too? Type each name, separated by spaces, or press Enter for only your own:") + " ")
+		if err != nil {
+			return err
+		}
+		args := []string{"create-app"}
+		if names := strings.Fields(others); len(names) > 0 {
+			args = append(args, "--public")
+			for _, name := range names {
+				args = append(args, "--owner", name)
+			}
+			fmt.Fprintln(m.out, wrap("The App is then public, so that their owners can install it. home-ci still "+
+				"runs only the jobs of the accounts that you named."))
+		}
+		fmt.Fprintln(m.out, wrap("Your browser opens GitHub. Sign in if it asks, and select Create GitHub App. "+
+			"Then GitHub asks where to install it: choose your account and the repositories whose jobs to run."))
+		launch(args...)
 		return nil
 	}
-	appID, err := m.input("ID of your GitHub App (Enter to cancel): ")
+	appID, err := m.input(wrap("The App's ID: the other computer showed it, and the App's page on GitHub shows "+
+		"it as App ID (Enter to cancel):") + " ")
 	if err != nil || appID == "" {
 		return err
 	}
-	path, err := m.input("Path to the private key file (Enter to cancel): ")
-	path = strings.Trim(path, `"`)
+	path, err := m.input(wrap("The App's key file, copied from the other computer: drag it into this window, or "+
+		"type its path (Enter to cancel):") + " ")
+	path = strings.Trim(path, `"' `)
 	if err != nil || path == "" {
 		return err
 	}
-	owners, err := m.input("Accounts and organizations whose jobs to run, space separated (Enter to cancel): ")
+	owners, err := m.input(wrap("The accounts and organizations whose jobs to run, yours too, separated by "+
+		"spaces (Enter to cancel):") + " ")
 	if err != nil || strings.TrimSpace(owners) == "" {
 		return err
 	}

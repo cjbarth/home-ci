@@ -75,28 +75,29 @@ from another computer instead, see Set up a host over SSH.
    `home-ci.exe`: Windows asks to run it as administrator, and its menu
    opens.
 
-2. **Make the GitHub App** (minutes, on the first host only). On the PC:
+2. **Connect to GitHub** (minutes, on the first computer only). Start
+   home-ci with no command, `.\home-ci.exe` on the PC or `./home-ci` on the
+   Mac, to open its menu, and choose **5. Connect to GitHub**. It asks two
+   questions:
+   - *Did you already make the App on another computer?* Answer `n` the
+     first time.
+   - *Do the repositories belong to someone else's account or to an
+     organization, too?* Type their names, for example your organization
+     or a friend's account, or press Enter if the repositories are all
+     yours.
 
-   ```powershell
-   .\home-ci.exe create-app
-   ```
+   Your browser opens GitHub's form with the permissions that home-ci
+   needs: select Create GitHub App. GitHub then asks where to install it:
+   choose your account and the repositories whose jobs to run. home-ci
+   waits for the installation and lists the repositories that it reaches.
+   If you named other accounts, it shows the link to send to their owners:
+   each one installs the App on their repositories from that page.
 
-   On the Mac:
-
-   ```sh
-   ./home-ci create-app
-   ```
-
-   A browser opens GitHub's form with the permissions that home-ci needs:
-   select Create. GitHub then shows the App's installation
-   page: choose your account and the repositories whose jobs to run. The
-   command waits for the installation and lists the repositories that it
-   reaches. Leave it running at least until it says `Now install the App`:
-   it stores the App's key when GitHub sends the browser back.
-   - To serve an organization or another account as well, add
-     `--public --owner NAME`, and install the App there too (GitHub App).
-   - On a second host, copy the key file that `create-app` names to it, and
-     run there the `configure-github` command that `create-app` prints.
+   On each other computer, copy the App's key file that home-ci names, for
+   example on a USB stick. Then choose 5 there, answer `y`, and enter the
+   App ID, the key file and the accounts that the first computer showed.
+   (The commands are `create-app` and `configure-github`; GitHub App
+   explains them.)
 
 3. **Build the images** (hours): `.\home-ci.exe install` on the PC,
    `./home-ci install` on the Mac.
