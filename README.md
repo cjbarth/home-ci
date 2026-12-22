@@ -93,7 +93,9 @@ from another computer instead, see Set up a host over SSH.
    choose your account and the repositories whose jobs to run. home-ci
    waits for the installation and lists the repositories that it reaches.
    If you named other accounts, it shows the link to send to their owners:
-   each one installs the App on their repositories from that page.
+   each one installs the App on their repositories from that page. Each
+   person who runs home-ci on their own computers makes their own App, and
+   the key file goes only to your own computers (GitHub App).
 
    On each other computer, copy the App's key file that home-ci names, for
    example on a USB stick. Then choose 5 there, answer `y`, and enter the
@@ -637,6 +639,27 @@ an `--owner` for each account, the new one too. Changing GitHub settings
 waits for the current job to finish, then restarts the controller if the host
 has images. It does not rebuild the images. Do not commit the App's private
 key or copy it into a guest.
+
+### Several people
+
+Each person who runs home-ci on their own computers makes their own App. Do
+not send the App's key file to another person: with it, they get a token for
+every account that the App is installed on, yours too.
+
+To run the jobs of another person's repositories, name their account when
+you make the App, and send them the App's install link. They install the App
+on the repositories whose jobs your computers run. Before they install it,
+they must know two things:
+
+- The App gets Administration (write) on those repositories. With the key,
+  you can change their settings and collaborators, and delete them.
+- Their jobs, pull requests too, run on your computers, each in a fresh VM.
+  Pull requests from forks never run there (Security).
+
+Their computers can serve the same repositories with their own App. Then each
+waiting job goes to the first runner that is ready, on either person's
+computers. The other VM takes no job: home-ci stops it when no other job of
+its label waits, or after 15 minutes.
 
 ## Settings
 
