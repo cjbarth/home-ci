@@ -69,7 +69,7 @@ func prepareWindows() (bool, error) {
 			"(also called SVM) in its UEFI or BIOS settings, then run this again")
 	}
 	// Before the restart, so that one run at the PC does all that needs winget
-	// (README.md, Set up a host over SSH). MSDL finds Windows' ISO. Machine
+	// (docs/hosts.md, Set up a host over SSH). MSDL finds Windows' ISO. Machine
 	// scope: the boot service runs as SYSTEM.
 	if err := wingetInstall("starkSV.msdl", filepath.Join(programFiles(), "WinGet", "Links", "msdl.exe"), "--scope", "machine"); err != nil {
 		return false, err
@@ -111,7 +111,7 @@ func winget(pkg, installed string, extra ...string) error {
 		// WinGet cannot open its source in an SSH session until its version
 		// 1.31 (microsoft/winget-cli#6584); then the manual step can go.
 		return fmt.Errorf("winget could not install %s (exit %d). In an SSH session, run this command once at the PC "+
-			"itself (README.md, Set up a host over SSH)", pkg, code)
+			"itself (docs/hosts.md, Set up a host over SSH)", pkg, code)
 	}
 	return nil
 }

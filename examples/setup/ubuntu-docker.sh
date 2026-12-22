@@ -1,5 +1,5 @@
 #!/bin/bash
-# A setup script for an Ubuntu image (README.md, Settings): Docker from
+# A setup script for an Ubuntu image (docs/hosts.md, Settings): Docker from
 # Ubuntu's archive, which the job user can use without sudo. Its daemon is a
 # service, which mise's [bootstrap.packages] does not set up.
 set -euo pipefail

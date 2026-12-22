@@ -1,6 +1,6 @@
 package homeci
 
-// Make the GitHub App from a manifest (README.md, GitHub App).
+// Make the GitHub App from a manifest (docs/github-app.md).
 //
 // GitHub's own form makes the App with the permissions that home-ci needs. It
 // then sends the browser back to a page on this host with a code, which the

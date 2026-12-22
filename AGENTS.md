@@ -2,7 +2,7 @@
 
 For coding agents and people: how to set home-ci up for someone, and the
 working agreements for changing it. [README.md](README.md) says what home-ci
-does and what it cannot do yet (Limits), and
+does, [docs/hosts.md](docs/hosts.md), Limits, what it cannot do yet, and
 [docs/releasing.md](docs/releasing.md) how a release is made and tested.
 
 ## Setting home-ci up for someone
@@ -39,31 +39,32 @@ change.
 - `create-app` serves a page on 127.0.0.1 for a browser on the same
   computer. It stores the App's key when GitHub sends the browser back,
   which can take the person minutes. Run it with no timeout, or in the
-  background, and do not stop it before it prints `Now install the App`.
+  background, and do not stop it before it prints `## Install it on`.
   Stopped earlier, it can leave an App on GitHub with no key stored: delete
   that App (GitHub, Settings, Developer settings, GitHub Apps) and run
   `create-app` again. After that, it waits up to 15 minutes for the
   installation; stopping it then loses nothing.
 - Over SSH there is no browser on the host. Run `create-app` on the
-  person's own computer, copy the key to the host, and run there the
-  `configure-github` command that it prints (README.md, Set up a host over
-  SSH).
+  person's own computer. For each host, the person generates a key in the
+  App's settings, and you move it to that host. Then run there the
+  `configure-github` command that `create-app` prints (docs/hosts.md, Set up
+  a host over SSH). Never copy a key from one host to another.
 - `install` takes hours. Run it in the background, and follow `status` and
   `logs/provisioning.log` in the state folder. Stopping it is safe: the next
   run discards the unfinished image.
 
-**Done** when `status` ends with `Next: Ready.`, and the workflow of
-README.md, Get started, step 4, runs in the repository's Actions tab.
+**Done** when the Next section of `status` says `Ready.`, and the workflow of
+README.md, Get started, step 5, runs in the repository's Actions tab.
 
-**Do not**, unless the person asks for it after reading README.md, Security:
+**Do not**, unless the person asks for it after reading docs/security.md:
 
 - serve a public repository (`--public-repository`);
 - turn off `lan_isolation`;
 - run home-ci with `sudo` on the Mac;
-- paste, commit or upload the App's private key, or copy it anywhere but a
-  host.
+- paste, commit or upload the App's private key, or copy it to another
+  computer.
 
-**When something fails**, read README.md, Troubleshooting. Run the command
+**When something fails**, read docs/troubleshooting.md. Run the command
 again with `--debug` before the command, and read the logs in the state
 folder: `C:\ProgramData\HomeCI\logs` or `~/.home-ci/logs`.
 
@@ -109,9 +110,12 @@ Mac, not on Windows.
   come from the settings file.
 - A job's log is input from the job. Check every record line strictly
   before a base build uses it (`internal/homeci/controller.go`).
-- A pull request from a fork must never get a runner (README.md, Security).
-- Docs use short, plain sentences, one instruction in each, and describe how
-  things are now, not how they were. Release notes hold the history.
+- A pull request from a fork must never get a runner (docs/security.md).
+- Docs use ASD-STE100 Simplified Technical English: short sentences, one
+  instruction in each, active voice. They describe how things are now, not
+  how they were. Release notes hold the history.
+- The README is short: what home-ci is, what you need, and Get started.
+  Reference goes in one page of `docs/` for each subject.
 - Comments give reasons that the code cannot show, not what the code does.
 - Keep a change to its subject. Change the docs in the same commit as the
   behavior that they describe.

@@ -1,4 +1,4 @@
-# A setup script for a Windows image (README.md, Settings): .NET Framework
+# A setup script for a Windows image (docs/hosts.md, Settings): .NET Framework
 # 3.5, which older .NET builds and WiX 3 need. Windows installs it as an
 # optional feature, which mise does not manage. A change that needs a restart
 # exits with 3010; the build restarts Windows and runs the script again.

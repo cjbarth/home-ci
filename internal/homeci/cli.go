@@ -119,7 +119,7 @@ var commands = []commandSpec{
 			f.StringVar(&o.privateKey, "private-key", "", "the App's private key file (.pem); default: this host's key")
 			f.Var(&o.owners, "owner", "an account or organization whose jobs this host runs; repeat for each (required)")
 			f.Var(&o.publicRepositories, "public-repository", "a public repository whose jobs to run, "+
-				"after reading Security in README.md; repeat for each; default: the ones this host has")
+				"after reading docs/security.md; repeat for each; default: the ones this host has")
 		}},
 	{"upgrade", "download a release of home-ci and install it", "",
 		func(f *flag.FlagSet, o *options) {
@@ -647,7 +647,7 @@ func reportReach(github reacher, owners []string, out io.Writer) {
 		fmt.Fprintln(out, wrap(line))
 		if len(public) > 0 {
 			fmt.Fprintln(out, wrap(fmt.Sprintf("  Left out because they are public: %s. Anyone can open a pull "+
-				"request on a public repository, and a job runs on your hardware; read Security in README.md, then "+
+				"request on a public repository, and a job runs on your hardware; read docs/security.md, then "+
 				"add each with configure-github --public-repository.", strings.Join(public, ", "))))
 		}
 	}

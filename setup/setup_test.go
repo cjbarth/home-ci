@@ -1,5 +1,5 @@
 // Package setup tests the setup action, index.js, which runs in a job before
-// its steps (README.md, The setup action).
+// its steps (docs/images.md, Faster jobs with mise).
 package setup
 
 import (

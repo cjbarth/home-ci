@@ -21,7 +21,7 @@ import (
 
 var (
 	// toolLine is what a job's setup prints for each tool that it uses
-	// (README.md, Baked tools and packages), after the time that GitHub puts
+	// (docs/images.md, Baked tools and packages), after the time that GitHub puts
 	// before every line of a log.
 	toolLine = regexp.MustCompile(`(?m)^\S+ HOMECI tool (\S+@\S+)\s*$`)
 	// toolOptions are tool options in mise's notation: rust[targets="..."]@1.100.1
