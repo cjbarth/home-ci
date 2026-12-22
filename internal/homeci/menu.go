@@ -325,7 +325,8 @@ func (m *menu) configureGitHub() error {
 		"Open https://github.com/settings/apps and select Edit next to your App.",
 		"Select Credentials, then the Key pairs tab, and make a new key. Your browser downloads the key file."))
 	fmt.Fprintln(m.out)
-	appID, err := m.input(wrap("The App ID, at the top of the App's settings (Enter to cancel):") + " ")
+	appID, err := m.input(wrap("The App ID: the number at the top of the App's General page (Enter to "+
+		"cancel):") + " ")
 	if err != nil || appID == "" {
 		return err
 	}

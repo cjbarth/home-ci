@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -754,6 +756,31 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 	return client, nil
 }
 
+// lookUpApp reads a public App's record from GitHub; tests replace it.
+var lookUpApp = func(name string) ([]byte, error) {
+	return fetch(githubAPI+"/apps/"+url.PathEscape(name), time.Minute)
+}
+
+// appIDFor is the ID of an App, given its ID or, for a public App, its name
+// as its page shows it.
+func appIDFor(text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", nil
+	}
+	if _, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return text, nil
+	}
+	var app struct {
+		ID int64 `json:"id"`
+	}
+	data, err := lookUpApp(text)
+	if err != nil || json.Unmarshal(data, &app) != nil || app.ID == 0 {
+		return "", usage("%s is not an App ID. The App ID is the number at the top of the App's General page", text)
+	}
+	return fmt.Sprint(app.ID), nil
+}
+
 func runConfigureGitHub(o *options, root string, settings Record, settingsFile string, ctl *Controller) (*GitHub, error) {
 	current := settingsGitHub(settings)
 	if current == nil {
@@ -762,6 +789,10 @@ func runConfigureGitHub(o *options, root string, settings Record, settingsFile s
 	appID := o.appID
 	if appID == "" {
 		appID = str(current, "app_id")
+	}
+	appID, err := appIDFor(appID)
+	if err != nil {
+		return nil, err
 	}
 	keyPath := o.privateKey
 	if keyPath == "" {

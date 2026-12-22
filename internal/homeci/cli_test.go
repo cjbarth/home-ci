@@ -432,3 +432,22 @@ func TestTheMenuAsksWhoseRepositoriesTheAppServes(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAppNameGivesItsID(t *testing.T) {
+	saved := lookUpApp
+	t.Cleanup(func() { lookUpApp = saved })
+	lookUpApp = func(name string) ([]byte, error) {
+		if name == "home-ci-cjbarth" {
+			return []byte(`{"id": 6347265, "slug": "home-ci-cjbarth"}`), nil
+		}
+		return nil, errors.New("HTTP 404")
+	}
+	for text, want := range map[string]string{"6347265": "6347265", " home-ci-cjbarth ": "6347265", "": ""} {
+		if got, err := appIDFor(text); err != nil || got != want {
+			t.Fatalf("%q: %q, %v", text, got, err)
+		}
+	}
+	if _, err := appIDFor("a-private-app"); err == nil || !strings.Contains(err.Error(), "is not an App ID") {
+		t.Fatalf("a private App's name: %v", err)
+	}
+}
