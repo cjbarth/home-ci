@@ -53,7 +53,9 @@ Do this at each host, with its own keyboard and screen. To set up a host
 from another computer instead, see Set up a host over SSH.
 
 1. **Open a terminal on the host, and download home-ci.** Type these
-   lines, and press Enter after each.
+   lines, and press Enter after each. Do not download home-ci with a
+   browser: Windows and macOS then check it, and macOS refuses to open it
+   (Troubleshooting).
    - On the PC: right-click the Start button, choose **Terminal (Admin)**,
      and select **Yes**. home-ci needs administrator rights to make VMs.
 
@@ -94,14 +96,18 @@ from another computer instead, see Set up a host over SSH.
    waits for the installation and lists the repositories that it reaches.
    If you named other accounts, it shows the link to send to their owners:
    each one installs the App on their repositories from that page. Each
-   person who runs home-ci on their own computers makes their own App, and
-   the key file goes only to your own computers (GitHub App).
+   person who runs home-ci on their own computers makes their own App
+   (GitHub App).
 
-   On each other computer, copy the App's key file that home-ci names, for
-   example on a USB stick. Then choose 5 there, answer `y`, and enter the
-   App ID, the key file and the accounts that the first computer showed.
-   (The commands are `create-app` and `configure-github`; GitHub App
-   explains them.)
+   Each other computer gets a key of its own: never copy a key between
+   computers. On that computer, open the App's settings on GitHub (the first
+   computer shows the link), and under Private keys, select Generate a
+   private key. Then choose 5 in home-ci's menu there, answer `y`, and
+   enter the App ID, the downloaded key file and the accounts that the first
+   computer showed. home-ci keeps its own copy of the key, where only
+   administrators can read it, and offers to delete the download. (The
+   commands are `create-app` and `configure-github`; GitHub App explains
+   them.)
 
 3. **Build the images** (hours): `.\home-ci.exe install` on the PC,
    `./home-ci install` on the Mac.
@@ -180,10 +186,11 @@ for your password in the SSH session. To restart the Mac, run
 **The GitHub App.** Run `create-app` on your own computer, which has a
 browser. Download home-ci there as in step 1; on Linux, download
 `home-ci-linux-amd64` or `home-ci-linux-arm64` as on the Mac. It
-names the App's key file, and prints a `configure-github` command for the
-hosts. Copy the key to each host, for example with `scp FILE NAME@HOST:`,
-which puts it in your home folder there. Then, on the host, run that
-command with `--private-key ~/github-app.pem`.
+prints a `configure-github` command for the hosts. For each host, generate
+a private key in the App's settings on GitHub, and move it to that host:
+`scp FILE NAME@HOST:` puts it in your home folder there. Delete the
+download. Then, on the host, run that command with `--private-key
+~/FILE`; home-ci keeps its own copy, so delete `~/FILE` there too.
 
 ## Use the host as your own computer too
 
@@ -639,8 +646,10 @@ Both list the repositories that the hosts serve, and the public ones that
 they leave out. To serve one more account later, run `configure-github` with
 an `--owner` for each account, the new one too. Changing GitHub settings
 waits for the current job to finish, then restarts the controller if the host
-has images. It does not rebuild the images. Do not commit the App's private
-key or copy it into a guest.
+has images. It does not rebuild the images. Each host has a key of its own,
+which you generate in the App's settings: do not copy a key from one host to
+another, commit it, or copy it into a guest. To shut out a host, delete its
+key there.
 
 ### Several people
 

@@ -72,7 +72,7 @@ jobs:
         run: |
           git tag -f edge "$GITHUB_SHA"
           git push -f origin refs/tags/edge
-          notes="The newest build of main, from $GITHUB_SHA. It is for testing, not a release."
+          notes="The newest build of main, from $GITHUB_SHA. It is for testing, not a release. Download it with curl in a terminal, as the README's Get started shows: macOS refuses to open a browser download of home-ci."
           if gh release view edge > /dev/null 2>&1; then
             gh release upload edge dist/* --clobber
             gh release edit edge --prerelease --latest=false --notes "$notes"

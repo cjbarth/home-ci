@@ -710,7 +710,8 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 		return nil, err
 	}
 	fmt.Println("\n" + section("The App is made") + "\n")
-	fmt.Println(items(false, fmt.Sprintf("Name: %s (App ID %d), on %s", made.Slug, made.ID, owner), "Key file: "+stored))
+	fmt.Println(items(false, fmt.Sprintf("Name: %s (App ID %d), on %s", made.Slug, made.ID, owner),
+		"Key: for this computer only, in "+stored+", which only administrators can read"))
 	install := made.HTMLURL + "/installations/new"
 	fmt.Println("\n" + section("Install it on "+owner) + "\n")
 	fmt.Println(wrap("Select the repositories whose jobs to run, then Install:"))
@@ -735,14 +736,20 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 	if ctl == nil {
 		where = "This computer does not run jobs. On each computer that does:"
 	}
+	settingsPage := "https://github.com/settings/apps/" + made.Slug
+	if o.organization != "" {
+		settingsPage = fmt.Sprintf("https://github.com/organizations/%s/settings/apps/%s", o.organization, made.Slug)
+	}
 	fmt.Println(where)
-	fmt.Println(items(true, fmt.Sprintf("Copy %s to it, for example on a USB stick.", stored),
+	fmt.Println(items(true, "Open the App's settings in a browser there: "+settingsPage,
+		"Under Private keys, select Generate a private key. The browser downloads a key for that computer.",
 		"In home-ci's menu there, choose 5 and answer y.",
-		fmt.Sprintf("Enter the App ID %d, that file, and these accounts: %s", made.ID, strings.Join(owners, " "))))
+		fmt.Sprintf("Enter the App ID %d, the downloaded key file, and these accounts: %s", made.ID,
+			strings.Join(owners, " "))))
+	fmt.Println("\n" + wrap("Each computer has its own key. Never copy a key to another computer or send it to "+
+		"anyone: with it, they get a token for every account that the App is installed on. To shut out a "+
+		"computer, delete its key on that page."))
 	fmt.Println("\n" + wrap("Or run there: "+command(next...)))
-	fmt.Println("\n" + wrap("Never send the key file to another person: with it, they get a token for every account "+
-		"that the App is installed on, yours too. Someone else who runs home-ci on their own computers makes "+
-		"their own App."))
 	return client, nil
 }
 

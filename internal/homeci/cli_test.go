@@ -249,12 +249,14 @@ func TestCreateAppRunsOnAComputerThatIsNotAHost(t *testing.T) {
 	github := settingsGitHub(settings)
 	flat := strings.Join(strings.Fields(out), " ")
 	if code != 0 || str(github, "app_id") != "42" || strings.Join(stringList(github["owners"]), ",") != "octo,friend" ||
-		!strings.Contains(flat, "This computer does not run jobs. On each computer that does: 1. Copy "+
-			filepath.Join(root, "github-app.pem")) || !strings.Contains(flat, "choose 5 and answer y. 3. Enter the App ID 42") ||
+		!strings.Contains(flat, "This computer does not run jobs. On each computer that does: 1. Open the App's "+
+			"settings in a browser there: https://github.com/settings/apps/home-ci") ||
+		!strings.Contains(flat, "choose 5 and answer y. 4. Enter the App ID 42") ||
+		!strings.Contains(flat, "for this computer only, in "+filepath.Join(root, "github-app.pem")) ||
 		!strings.Contains(flat, "configure-github --app-id 42 --private-key FILE --owner octo --owner friend") ||
 		!strings.Contains(flat, "## Send this link to the owner of friend https://github.com/apps/home-ci/installations/new") ||
 		!strings.Contains(flat, "Tell them first: - Their jobs") ||
-		!strings.Contains(flat, "Never send the key file to another person") {
+		!strings.Contains(flat, "Never copy a key to another computer") {
 		t.Fatalf("exit %d, %v\n%s", code, settings, out)
 	}
 	if info, err := os.Stat(filepath.Join(root, "github-app.pem")); err != nil || info.Mode().Perm()&0o077 != 0 && runtime.GOOS != "windows" {

@@ -319,14 +319,19 @@ func (m *menu) configureGitHub() error {
 		launch(args...)
 		return nil
 	}
-	fmt.Fprintln(m.out, "\n"+section("Use the App of your other computer")+"\n")
-	appID, err := m.input(wrap("The App's ID: the other computer showed it, and the App's page on GitHub shows "+
-		"it as App ID (Enter to cancel):") + " ")
+	fmt.Fprintln(m.out, "\n"+section("Use the App that you made on another computer")+"\n")
+	fmt.Fprintln(m.out, "This computer gets a key of its own for the App:")
+	fmt.Fprintln(m.out, items(true,
+		"Open the App's settings on GitHub: the other computer showed the link, and "+
+			"https://github.com/settings/apps lists your Apps.",
+		"Under Private keys, select Generate a private key. Your browser downloads the key file."))
+	fmt.Fprintln(m.out)
+	appID, err := m.input(wrap("The App ID, at the top of the App's settings (Enter to cancel):") + " ")
 	if err != nil || appID == "" {
 		return err
 	}
-	path, err := m.input(wrap("The App's key file, copied from the other computer: drag it into this window, or "+
-		"type its path (Enter to cancel):") + " ")
+	path, err := m.input(wrap("The downloaded key file: drag it into this window, or type its path (Enter to "+
+		"cancel):") + " ")
 	path = strings.Trim(path, `"' `)
 	if err != nil || path == "" {
 		return err
@@ -340,6 +345,13 @@ func (m *menu) configureGitHub() error {
 	for _, owner := range strings.Fields(owners) {
 		args = append(args, "--owner", owner)
 	}
-	launch(args...)
-	return nil
+	if launch(args...) != 0 || !exists(path) || sameFile(path, filepath.Join(stateRoot(), "github-app.pem")) {
+		return nil
+	}
+	// home-ci stored its own copy, where only administrators read it.
+	remove, err := m.yes("home-ci keeps its own copy of the key. Delete the downloaded file?")
+	if err != nil || !remove {
+		return err
+	}
+	return os.Remove(path)
 }
