@@ -769,7 +769,7 @@ func runConfigureGitHub(o *options, root string, settings Record, settingsFile s
 	}
 	if appID == "" || keyPath == "" {
 		return nil, usage("name the App with --app-id ID and --private-key FILE. The App's settings page shows its " +
-			"ID, and can generate a private key; another host's key file is the same key")
+			"ID, and its Credentials, Key pairs tab makes a key for this host")
 	}
 	keyPath = expandUser(keyPath)
 	key, err := os.ReadFile(keyPath)
