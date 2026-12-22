@@ -100,7 +100,7 @@ func (e *APIError) Error() string {
 
 // NotInstalledError: the App has no installation on an account that the
 // settings name.
-type NotInstalledError struct{ Message string }
+type NotInstalledError struct{ Message, InstallURL string }
 
 func (e *NotInstalledError) Error() string { return e.Message }
 
@@ -354,7 +354,7 @@ func (g *GitHub) installation(owner, jwt string) (int64, error) {
 	if slug == "" {
 		slug = g.AppID
 	}
-	return 0, &NotInstalledError{fmt.Sprintf("The GitHub App %s is not installed on %s. %s", slug, owner, hint)}
+	return 0, &NotInstalledError{fmt.Sprintf("The GitHub App %s is not installed on %s. %s", slug, owner, hint), install}
 }
 
 // Token is a token for the repositories that the App's installation on owner

@@ -634,25 +634,33 @@ type reacher interface {
 // reportReach says which repositories the hosts serve for each account, and
 // why any are left out.
 func reportReach(github reacher, owners []string, out io.Writer) {
+	var lines []string
 	for _, owner := range owners {
 		served, public, err := github.Reach(owner)
-		if err != nil {
-			fmt.Fprintln(out, wrap(fmt.Sprintf("%s: %v", owner, err)))
+		var notInstalled *NotInstalledError
+		switch {
+		case errors.As(err, &notInstalled) && notInstalled.InstallURL != "":
+			lines = append(lines, fmt.Sprintf("%s: the App is not installed yet. The owner of %s installs it at "+
+				"%s", owner, owner, notInstalled.InstallURL))
+			continue
+		case err != nil:
+			lines = append(lines, fmt.Sprintf("%s: %v", owner, err))
 			continue
 		}
-		line := fmt.Sprintf("%s: the hosts run the jobs of %s", owner, count(len(served), "repository", "repositories"))
+		line := fmt.Sprintf("%s: %s", owner, count(len(served), "repository", "repositories"))
 		if len(served) > 0 {
 			line += ": " + strings.Join(served, ", ")
 		} else {
 			line += ". Select repositories in the App's installation."
 		}
-		fmt.Fprintln(out, wrap(line))
 		if len(public) > 0 {
-			fmt.Fprintln(out, wrap(fmt.Sprintf("  Left out because they are public: %s. Anyone can open a pull "+
-				"request on a public repository, and a job runs on your hardware; read docs/security.md, then "+
-				"add each with configure-github --public-repository.", strings.Join(public, ", "))))
+			line += fmt.Sprintf(". Left out because they are public: %s. Read docs/security.md before you add "+
+				"them with configure-github --public-repository.", strings.Join(public, ", "))
 		}
+		lines = append(lines, line)
 	}
+	fmt.Fprintln(out, "\n"+section("Repositories")+"\n")
+	fmt.Fprintln(out, items(false, lines...))
 }
 
 func unique(values []string) []string {
@@ -840,7 +848,9 @@ func runConfigureGitHub(o *options, root string, settings Record, settingsFile s
 	}); err != nil {
 		return nil, err
 	}
-	logInfo("This host uses the GitHub App %s (ID %s) for %s", str(described, "slug"), appID, strings.Join(o.owners, ", "))
+	fmt.Println("\n" + section("Connected to GitHub") + "\n")
+	fmt.Println(items(false, fmt.Sprintf("App: %s (App ID %s)", str(described, "slug"), appID),
+		"Accounts: "+strings.Join(o.owners, ", ")))
 	reportReach(client, client.Owners, os.Stdout)
 	return client, nil
 }
@@ -1083,7 +1093,8 @@ func runCommand(o *options) (int, error) {
 		return 1, err
 	}
 	if len(published) > 0 {
-		fmt.Println("Images on this host: " + strings.Join(sortedKeys(published), ", "))
+		fmt.Println("\n" + section("This host") + "\n")
+		fmt.Println(items(false, "Images: "+strings.Join(sortedKeys(published), ", ")))
 	}
 	if len(published) > 0 && ctl.GitHub != nil {
 		if err := installService(root); err != nil {
@@ -1092,7 +1103,7 @@ func runCommand(o *options) (int, error) {
 		if err := startService(); err != nil {
 			return 1, err
 		}
-		fmt.Println("The controller runs at boot and is running now.")
+		fmt.Println(items(false, "The controller runs at boot and is running now."))
 	}
 	fmt.Println("\n" + nextText(nextSteps(ctl, settings, serviceState())))
 	if len(failed) > 0 || checkFailed {

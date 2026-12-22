@@ -15,10 +15,12 @@ import (
 	"encoding/xml"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -173,7 +175,17 @@ func launchdPlistXML(program, app, root, userName, home string) []byte {
 	return []byte(strings.Join(lines, "\n") + "\n")
 }
 
+// sudoNote says once why macOS asks for a password, before the first sudo
+// that asks.
+var sudoNote sync.Once
+
 func sudo(args ...string) (string, error) {
+	if exec.Command("sudo", "-n", "true").Run() != nil {
+		sudoNote.Do(func() {
+			fmt.Println(wrap("home-ci needs administrator rights for this step: type your Mac password at " +
+				"Password:, and press Return. The password does not show."))
+		})
+	}
 	return runTool(10*time.Minute, nil, nil, "sudo", args...)
 }
 

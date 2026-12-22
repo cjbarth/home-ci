@@ -81,7 +81,7 @@ func TestWaitingEndsWhenTheAppIsInstalled(t *testing.T) {
 	var sleeps []time.Duration
 	at := time.Unix(0, 0)
 	waiter := installationWaiter{func(d time.Duration) { sleeps = append(sleeps, d) }, func() time.Time { return at }, 15}
-	notInstalled := &NotInstalledError{"no"}
+	notInstalled := &NotInstalledError{Message: "no"}
 	installed := waiter.wait(&tokens{[]error{notInstalled, notInstalled, nil}}, "octo", &bytes.Buffer{})
 	if !installed || len(sleeps) != 2 || sleeps[0] != 5*time.Second {
 		t.Fatalf("%v %v", installed, sleeps)
@@ -99,7 +99,7 @@ func TestWaitingGivesUpAndSaysHowToCheck(t *testing.T) {
 	}
 	var out bytes.Buffer
 	waiter := installationWaiter{func(time.Duration) {}, clock, 15}
-	if waiter.wait(&tokens{[]error{&NotInstalledError{"no"}}}, "octo", &out) || !strings.Contains(out.String(), "status") {
+	if waiter.wait(&tokens{[]error{&NotInstalledError{Message: "no"}}}, "octo", &out) || !strings.Contains(out.String(), "status") {
 		t.Fatalf("output %q", out.String())
 	}
 	out.Reset()
@@ -121,12 +121,13 @@ func (r reach) Reach(owner string) ([]string, []string, error) {
 func TestTheReachReportNamesLeftOutPublicRepositories(t *testing.T) {
 	var out bytes.Buffer
 	reportReach(reach{"octo": {[]string{"octo/app"}, []string{"octo/site"}, nil},
-		"team": {nil, nil, &NotInstalledError{"Install it: URL"}}, "empty": {nil, nil, nil}},
+		"team": {nil, nil, &NotInstalledError{Message: "Install it: URL", InstallURL: "URL"}}, "empty": {nil, nil, nil}},
 		[]string{"octo", "team", "empty"}, &out)
-	for _, want := range []string{"octo: the hosts run the jobs of 1 repository: octo/app",
-		"Left out because they are public: octo/site", "team: Install it: URL",
-		"empty: the hosts run the jobs of 0 repositories. Select repositories"} {
-		if !strings.Contains(out.String(), want) {
+	flat := strings.Join(strings.Fields(out.String()), " ")
+	for _, want := range []string{"## Repositories", "- octo: 1 repository: octo/app",
+		"Left out because they are public: octo/site", "- team: the App is not installed yet. The owner of team installs it at URL",
+		"- empty: 0 repositories. Select repositories"} {
+		if !strings.Contains(flat, want) {
 			t.Fatalf("no %q in\n%s", want, out.String())
 		}
 	}
