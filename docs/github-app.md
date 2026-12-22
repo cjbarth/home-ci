@@ -31,8 +31,8 @@ Select **5** in the menu and answer `n`. Or type `create-app`.
 
 Each host has its own key. Do not copy a key from one host to another.
 
-1. On the new host, open the App's settings on GitHub. The first host showed
-   the link. <https://github.com/settings/apps> also shows your Apps.
+1. On the new host, open <https://github.com/settings/apps> and select your
+   App.
 2. Under **Private keys**, select **Generate a private key**. Your browser
    downloads the key.
 3. In home-ci's menu, select **5** and answer `y`.

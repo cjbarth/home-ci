@@ -322,8 +322,7 @@ func (m *menu) configureGitHub() error {
 	fmt.Fprintln(m.out, "\n"+section("Use the App that you made on another computer")+"\n")
 	fmt.Fprintln(m.out, "This computer gets a key of its own for the App:")
 	fmt.Fprintln(m.out, items(true,
-		"Open the App's settings on GitHub: the other computer showed the link, and "+
-			"https://github.com/settings/apps lists your Apps.",
+		"Open https://github.com/settings/apps and select your App.",
 		"Under Private keys, select Generate a private key. Your browser downloads the key file."))
 	fmt.Fprintln(m.out)
 	appID, err := m.input(wrap("The App ID, at the top of the App's settings (Enter to cancel):") + " ")
