@@ -43,23 +43,39 @@ Do these steps at the host. To use SSH, read
 [Hosts](docs/hosts.md#set-up-a-host-over-ssh).
 
 1. **Download home-ci.** Use a terminal, not a browser. macOS does not open
-   a browser download of home-ci.
-   - On the PC, right-click **Start** and select **Terminal (Admin)**. Then
-     type:
+   a browser download of home-ci. There are two versions:
+   - **Release:** the newest tested version.
+   - **Edge:** the newest build of `main`, for tests.
 
-     ```powershell
-     cd ~
-     curl.exe -fLo home-ci.exe https://github.com/cjbarth/home-ci/releases/latest/download/home-ci-windows-amd64.exe
-     ```
+   On the PC, right-click **Start** and select **Terminal (Admin)**. Then type
+   one of these commands.
 
-   - On the Mac, press Command-Space, type `Terminal` and press Return. Then
-     type:
+   Release:
 
-     ```sh
-     cd ~
-     curl -fLo home-ci https://github.com/cjbarth/home-ci/releases/latest/download/home-ci-darwin-arm64
-     chmod +x home-ci
-     ```
+   ```powershell
+   cd ~; curl.exe -fLo home-ci.exe https://github.com/cjbarth/home-ci/releases/latest/download/home-ci-windows-amd64.exe
+   ```
+
+   Edge:
+
+   ```powershell
+   cd ~; curl.exe -fLo home-ci.exe https://github.com/cjbarth/home-ci/releases/download/edge/home-ci-windows-amd64.exe
+   ```
+
+   On the Mac, press Command-Space, type `Terminal` and press Return. Then
+   type one of these commands.
+
+   Release:
+
+   ```sh
+   cd ~ && curl -fLo home-ci https://github.com/cjbarth/home-ci/releases/latest/download/home-ci-darwin-arm64 && chmod +x home-ci
+   ```
+
+   Edge:
+
+   ```sh
+   cd ~ && curl -fLo home-ci https://github.com/cjbarth/home-ci/releases/download/edge/home-ci-darwin-arm64 && chmod +x home-ci
+   ```
 
 2. **Open the menu.** Type `.\home-ci.exe` on the PC or `./home-ci` on the
    Mac. On the PC, you can also double-click `home-ci.exe`.
