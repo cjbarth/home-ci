@@ -52,7 +52,8 @@ Connect with `ssh NAME@MAC.local`. To restart, type `sudo shutdown -r now`.
 your own computer with `create-app`. On Linux, download
 `home-ci-linux-amd64` or `home-ci-linux-arm64`. For each host:
 
-1. In the App's settings on GitHub, select **Generate a private key**.
+1. Open <https://github.com/settings/apps> and select **Edit** next to your
+   App. At the bottom of the page, select **Generate a private key**.
 2. Move the key to the host: `scp FILE NAME@HOST:`.
 3. Delete the key from your computer.
 4. On the host, type the `configure-github` command that `create-app`

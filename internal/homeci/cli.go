@@ -742,7 +742,8 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 	}
 	fmt.Println(where)
 	fmt.Println(items(true, "Open the App's settings in a browser there: "+settingsPage,
-		"Under Private keys, select Generate a private key. The browser downloads a key for that computer.",
+		"At the bottom of the page, under Private keys, select Generate a private key. The browser downloads "+
+			"a key for that computer.",
 		"In home-ci's menu there, choose 5 and answer y.",
 		fmt.Sprintf("Enter the App ID %d, the downloaded key file, and these accounts: %s", made.ID,
 			strings.Join(owners, " "))))
