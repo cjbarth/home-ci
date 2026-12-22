@@ -243,15 +243,18 @@ func TestCreateAppRunsOnAComputerThatIsNotAHost(t *testing.T) {
 	browserOpener = func(string) {}
 	t.Cleanup(func() { browserOpener = savedBrowser })
 	var code int
-	out, _ := captureOutput(t, func() { code = Main([]string{"create-app"}) })
+	out, _ := captureOutput(t, func() { code = Main([]string{"create-app", "--public", "--owner", "friend"}) })
 	settings, err := loadRecord(filepath.Join(root, "config.json"))
 	must(t, err)
 	github := settingsGitHub(settings)
 	flat := strings.Join(strings.Fields(out), " ")
-	if code != 0 || str(github, "app_id") != "42" || strings.Join(stringList(github["owners"]), ",") != "octo" ||
+	if code != 0 || str(github, "app_id") != "42" || strings.Join(stringList(github["owners"]), ",") != "octo,friend" ||
 		!strings.Contains(flat, "This computer does not run jobs. On each computer that does: copy "+
 			filepath.Join(root, "github-app.pem")) || !strings.Contains(flat, "choose 5, answer y, and enter the App ID 42") ||
-		!strings.Contains(flat, "configure-github --app-id 42 --private-key FILE --owner octo") {
+		!strings.Contains(flat, "configure-github --app-id 42 --private-key FILE --owner octo --owner friend") ||
+		!strings.Contains(flat, "The owner of friend installs it from the same page") ||
+		!strings.Contains(flat, "Before they install it, tell them") ||
+		!strings.Contains(flat, "Never send the key file to another person") {
 		t.Fatalf("exit %d, %v\n%s", code, settings, out)
 	}
 	if info, err := os.Stat(filepath.Join(root, "github-app.pem")); err != nil || info.Mode().Perm()&0o077 != 0 && runtime.GOOS != "windows" {

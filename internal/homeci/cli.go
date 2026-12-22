@@ -724,6 +724,11 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 	for _, other := range others {
 		fmt.Println(wrap(fmt.Sprintf("The owner of %s installs it from the same page: %s", other, install)))
 	}
+	if len(others) > 0 {
+		fmt.Println(wrap("Before they install it, tell them: their jobs, pull requests too, run on your computers. " +
+			"And the App gets Administration (write) on the repositories that they select: with its key, you can " +
+			"change their settings and collaborators, and delete them."))
+	}
 	next := []string{"configure-github", "--app-id", fmt.Sprint(made.ID), "--private-key", "FILE"}
 	for _, name := range owners {
 		next = append(next, "--owner", name)
@@ -735,6 +740,8 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 	fmt.Println(wrap(fmt.Sprintf("%s%s to it, for example on a USB stick. Then, in home-ci's menu there, choose 5, "+
 		"answer y, and enter the App ID %d, that file, and these accounts: %s. Or run: %s", where, stored, made.ID,
 		strings.Join(owners, " "), command(next...))))
+	fmt.Println(wrap("Never send the key file to another person: with it, they get a token for every account that " +
+		"the App is installed on, yours too. Someone else who runs home-ci on their own computers makes their own App."))
 	return client, nil
 }
 
