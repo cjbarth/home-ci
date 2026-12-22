@@ -1,0 +1,1074 @@
+package homeci
+
+// The commands, their help, and how an error reaches the owner.
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// usageError is a mistake in how a command was typed: it ends with exit
+// status 2 and no hint about logs.
+type usageError struct{ message string }
+
+func (e *usageError) Error() string { return e.message }
+
+func usage(format string, args ...any) error { return &usageError{fmt.Sprintf(format, args...)} }
+
+// exitCode ends a command with a status, after it printed what happened.
+type exitCode int
+
+func (e exitCode) Error() string { return fmt.Sprintf("exit %d", int(e)) }
+
+const description = `home-ci runs the GitHub Actions jobs of your repositories on this host, each
+in a new VM that is deleted after the job (README.md).`
+
+func epilog() string {
+	steps := []string{"Start here, on each host:",
+		"  1. " + command("create-app"),
+		"     Make the GitHub App and install it on your repositories. Takes minutes. On another host, copy the " +
+			"App's key file there and run configure-github instead.",
+		"  2. " + command("install"),
+		"     Build this host's images and start the controller. The first build takes hours.",
+		"  3. In a workflow, ask for an image by its label, for example:",
+		"     runs-on: home-ci-ubuntu-x64",
+		"",
+		"With no command, home-ci opens its menu. Add --help after a command for its options."}
+	for i, step := range steps {
+		if strings.HasPrefix(step, "  ") {
+			steps[i] = hang(step, 5)
+		} else {
+			steps[i] = wrap(step)
+		}
+	}
+	return strings.Join(steps, "\n")
+}
+
+// repeated is a flag that can be given more than once.
+type repeated []string
+
+func (r *repeated) String() string { return strings.Join(*r, ",") }
+
+func (r *repeated) Set(value string) error {
+	*r = append(*r, value)
+	return nil
+}
+
+// options are the options of every command.
+type options struct {
+	action                     string
+	debug                      bool
+	bases                      []string
+	json, public, yes, check   bool
+	organization, name         string
+	appID, privateKey, to      string
+	owners, publicRepositories repeated
+	publicGiven                bool
+}
+
+type commandSpec struct {
+	name, summary, arguments string
+	flags                    func(*flag.FlagSet, *options)
+}
+
+func imagesHelp() string {
+	images := strings.Join(hostBases(), ", ")
+	if images == "" {
+		images = "this host's images"
+	}
+	return "only these images; default: all of " + images
+}
+
+// commands are in the order that the help lists them; serve, which the boot
+// service runs, is not listed.
+var commands = []commandSpec{
+	{"create-app", "make the GitHub App with GitHub's form and install it on your repositories; start here", "",
+		func(f *flag.FlagSet, o *options) {
+			f.StringVar(&o.organization, "organization", "", "make the App in this organization; default: your personal account")
+			f.StringVar(&o.name, "name", "home-ci", "the App's name, unique on GitHub; GitHub's form can change it")
+			f.BoolVar(&o.public, "public", false, "let other accounts install it, so one App serves your account and others")
+			f.Var(&o.owners, "owner", "another account or organization to serve, whose owner installs the App; needs "+
+				"--public. Repeat for more")
+		}},
+	{"install", "build the images that this host is missing, then start the controller", "[IMAGE ...]", nil},
+	{"status", "show the controller, the images, the current job and what to do next", "",
+		func(f *flag.FlagSet, o *options) { f.BoolVar(&o.json, "json", false, "everything, as JSON") }},
+	{"menu", "open the menu; the default with no command", "", nil},
+	{"start", "start the controller; it also starts at boot", "", nil},
+	{"stop", "stop the controller after its current job", "", nil},
+	{"check-updates", "check whether the images have newer sources, without downloading them", "", nil},
+	{"refresh", "rebuild images now, from the newest sources", "[IMAGE ...]", nil},
+	{"refresh-due", "rebuild the images whose sources are newer; the controller also does this at night", "", nil},
+	{"configure-github", "use an existing GitHub App on this host, or change the accounts that it serves", "",
+		func(f *flag.FlagSet, o *options) {
+			f.StringVar(&o.appID, "app-id", "", "the App's ID, from its settings page; default: this host's App")
+			f.StringVar(&o.privateKey, "private-key", "", "the App's private key file (.pem); default: this host's key")
+			f.Var(&o.owners, "owner", "an account or organization whose jobs this host runs; repeat for each (required)")
+			f.Var(&o.publicRepositories, "public-repository", "a public repository whose jobs to run, "+
+				"after reading Security in README.md; repeat for each; default: the ones this host has")
+		}},
+	{"upgrade", "download a release of home-ci and install it", "",
+		func(f *flag.FlagSet, o *options) {
+			f.StringVar(&o.to, "to", "", "a release tag, vX.Y.Z; default: the newest")
+			f.BoolVar(&o.check, "check", false, "only show the installed and the newest release")
+		}},
+	{"uninstall", "remove the boot service, the images and the downloads; keep the settings", "",
+		func(f *flag.FlagSet, o *options) { f.BoolVar(&o.yes, "yes", false, "do not ask first") }},
+	{"serve", "", "", nil},
+}
+
+func findCommand(name string) *commandSpec {
+	for i := range commands {
+		if commands[i].name == name {
+			return &commands[i]
+		}
+	}
+	return nil
+}
+
+func mainHelp(out io.Writer) {
+	fmt.Fprintf(out, "%s\n\n%s\n\nCommands:\n", hang("usage: "+command()+" [--version] [--debug] COMMAND ...", 7),
+		description)
+	for _, spec := range commands {
+		if spec.summary != "" {
+			fmt.Fprintln(out, hang(fmt.Sprintf("  %-18s %s", spec.name, spec.summary), 21))
+		}
+	}
+	fmt.Fprintf(out, "\nOptions:\n  --version          show the version\n"+
+		"  --debug            show where an error happened\n\n%s\n", epilog())
+}
+
+func commandFlags(spec *commandSpec, o *options) *flag.FlagSet {
+	set := flag.NewFlagSet(spec.name, flag.ContinueOnError)
+	set.SetOutput(io.Discard)
+	if spec.flags != nil {
+		spec.flags(set, o)
+	}
+	set.Usage = func() {}
+	return set
+}
+
+// placeholders name the value of each option in the help.
+var placeholders = map[string]string{"organization": "ORG", "name": "NAME", "owner": "ACCOUNT", "app-id": "ID",
+	"private-key": "FILE", "public-repository": "OWNER/NAME", "to": "TAG"}
+
+func optionName(f *flag.Flag) string {
+	if placeholder := placeholders[f.Name]; placeholder != "" {
+		return "--" + f.Name + " " + placeholder
+	}
+	return "--" + f.Name
+}
+
+func commandHelp(out io.Writer, spec *commandSpec) {
+	set := commandFlags(spec, &options{})
+	line := command(spec.name)
+	set.VisitAll(func(f *flag.Flag) { line += " [" + optionName(f) + "]" })
+	if spec.arguments != "" {
+		line += " " + spec.arguments
+	}
+	fmt.Fprintf(out, "%s\n\n%s.\n", hang("usage: "+line, 7), wrap(strings.ToUpper(spec.summary[:1])+spec.summary[1:]))
+	if spec.arguments != "" {
+		fmt.Fprintf(out, "\nArguments:\n%s\n", hang("  IMAGE  "+imagesHelp(), 9))
+	}
+	first := true
+	set.VisitAll(func(f *flag.Flag) {
+		if first {
+			fmt.Fprintln(out, "\nOptions:")
+			first = false
+		}
+		text := f.Usage
+		if f.DefValue != "" && f.DefValue != "false" && !strings.Contains(text, "default:") {
+			text += "; default: " + f.DefValue
+		}
+		fmt.Fprintln(out, hang(fmt.Sprintf("  %-31s %s", optionName(f), text), 34))
+	})
+}
+
+// parse reads the command line: nil options when it showed help or the
+// version.
+func parse(args []string, out io.Writer) (*options, error) {
+	o := &options{}
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "--debug":
+			o.debug = true
+		case "--version":
+			fmt.Fprintln(out, "home-ci "+version())
+			return nil, nil
+		case "-h", "--help":
+			mainHelp(out)
+			return nil, nil
+		default:
+			return nil, usage("unknown option %s. Run %s for the commands", args[0], command("--help"))
+		}
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return nil, usage("name a command. Run %s for the commands", command("--help"))
+	}
+	if args[0] == "help" {
+		if len(args) > 1 {
+			if spec := findCommand(args[1]); spec != nil && spec.summary != "" {
+				commandHelp(out, spec)
+				return nil, nil
+			}
+		}
+		mainHelp(out)
+		return nil, nil
+	}
+	spec := findCommand(args[0])
+	if spec == nil {
+		return nil, usage("%s is not a command. Run %s for the commands", args[0], command("--help"))
+	}
+	o.action = spec.name
+	set := commandFlags(spec, o)
+	rest := args[1:]
+	// Options and images can come in any order, as people type them.
+	var positional []string
+	for len(rest) > 0 {
+		if err := set.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				if spec.summary == "" {
+					mainHelp(out)
+				} else {
+					commandHelp(out, spec)
+				}
+				return nil, nil
+			}
+			return nil, usage("%s: %v. Run %s for its options", spec.name, err, command(spec.name, "--help"))
+		}
+		rest = set.Args()
+		if len(rest) > 0 {
+			positional = append(positional, rest[0])
+			rest = rest[1:]
+		}
+	}
+	set.Visit(func(f *flag.Flag) {
+		if f.Name == "public-repository" {
+			o.publicGiven = true
+		}
+	})
+	if len(positional) > 0 && spec.arguments == "" {
+		return nil, usage("%s takes no arguments, not %s. Run %s for its options", spec.name,
+			strings.Join(positional, " "), command(spec.name, "--help"))
+	}
+	o.bases = positional
+	if spec.name == "configure-github" && len(o.owners) == 0 {
+		return nil, usage("configure-github needs --owner ACCOUNT, once for each account or organization whose "+
+			"jobs this host runs. Run %s for its options", command("configure-github", "--help"))
+	}
+	return o, nil
+}
+
+// --- interrupts --------------------------------------------------------------------
+
+var (
+	interruptMu      sync.Mutex
+	interruptCleanup func()
+	childRunning     bool
+)
+
+// onInterrupt sets what Ctrl+C undoes before home-ci stops; nil for nothing.
+func onInterrupt(cleanup func()) {
+	interruptMu.Lock()
+	interruptCleanup = cleanup
+	interruptMu.Unlock()
+}
+
+var interruptsOnce sync.Once
+
+func handleInterrupts() {
+	interruptsOnce.Do(watchInterrupts)
+}
+
+func watchInterrupts() {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt)
+	go func() {
+		for range signals {
+			interruptMu.Lock()
+			child, cleanup := childRunning, interruptCleanup
+			interruptMu.Unlock()
+			// A command of the menu gets the same Ctrl+C, and stops itself.
+			if child {
+				continue
+			}
+			if cleanup != nil {
+				cleanup()
+			}
+			fmt.Fprintln(os.Stderr, "\nStopped.")
+			os.Exit(130)
+		}
+	}()
+}
+
+// --- main --------------------------------------------------------------------------
+
+// Main runs home-ci with its arguments and returns its exit status.
+func Main(args []string) int {
+	if runtime.GOOS == "darwin" {
+		// For a shell whose profile does not add Homebrew yet.
+		os.Setenv("PATH", os.Getenv("PATH")+":/opt/homebrew/bin:/opt/homebrew/sbin")
+	}
+	if len(args) == 0 && interactive() {
+		args = []string{"menu"}
+	}
+	o, err := parse(args, os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, wrap("home-ci: "+err.Error()))
+		return 2
+	}
+	if o == nil {
+		return 0
+	}
+	handleInterrupts()
+	code, err := runCommand(o)
+	if err == nil {
+		return code
+	}
+	var exit exitCode
+	if errors.As(err, &exit) {
+		return int(exit)
+	}
+	var usageErr *usageError
+	if errors.As(err, &usageErr) {
+		fmt.Fprintln(os.Stderr, wrap("home-ci: "+usageErr.message))
+		return 2
+	}
+	fmt.Fprintln(os.Stderr, wrap("home-ci: "+sentence(err.Error())))
+	if o.debug {
+		fmt.Fprintf(os.Stderr, "%+v\n", err)
+	} else if o.action != "serve" {
+		fmt.Fprintln(os.Stderr, wrap(fmt.Sprintf("Add --debug before the command to see more. The logs are in %s.",
+			filepath.Join(stateRoot(), "logs"))))
+	}
+	return 1
+}
+
+// sentence starts an error with a capital, as the messages read, unless it
+// starts with a name such as home-ci or qemu-img.
+func sentence(text string) string {
+	word, _, _ := strings.Cut(text, " ")
+	if word == "" || strings.Trim(word, "abcdefghijklmnopqrstuvwxyz") != "" {
+		return text
+	}
+	return strings.ToUpper(text[:1]) + text[1:]
+}
+
+func backendsFor(root string, settings Record) map[string]Backend {
+	section := func(name string) Record {
+		value, _ := settings[name].(map[string]any)
+		return value
+	}
+	backends := map[string]Backend{}
+	for _, name := range HostBackends() {
+		switch name {
+		case "hyperv":
+			backends[name] = NewHyperV(root, section("hyperv"))
+		case "tart":
+			backends[name] = NewTart(root, section("tart"))
+		case "qemu":
+			backends[name] = NewQemu(root, section("qemu"))
+		}
+	}
+	return backends
+}
+
+// githubFor is the GitHub client of the settings; nil, with a warning, when
+// they are incomplete.
+func githubFor(settings Record) *GitHub {
+	github := settingsGitHub(settings)
+	if github == nil {
+		return nil
+	}
+	owners := stringList(github["owners"])
+	if len(owners) == 0 {
+		// Settings of a version that served one repository.
+		logWarn("The GitHub settings name no account or organization: run %s",
+			command("configure-github", "--owner", "ACCOUNT"))
+		return nil
+	}
+	key, err := os.ReadFile(str(github, "key"))
+	if err != nil {
+		logWarn("The GitHub App's key file %s is missing: run %s", str(github, "key"),
+			command("configure-github", "--private-key", "FILE", "--owner", "ACCOUNT"))
+		return nil
+	}
+	client, err := NewGitHub(str(github, "app_id"), key, owners, stringList(github["public_repositories"]), nil)
+	if err != nil {
+		logWarn("The GitHub App's key file %s is not usable: %v", str(github, "key"), err)
+		return nil
+	}
+	return client
+}
+
+func requireAdmin() error {
+	if runtime.GOOS == "windows" {
+		if !isAdmin() {
+			return errors.New("run this in a terminal opened as administrator: right-click the Start button and " +
+				"choose Terminal (Admin)")
+		}
+	} else if isAdmin() {
+		// The VMs and the key belong to the user the boot service runs as;
+		// the steps that need root ask sudo for it.
+		return errors.New("run this as your own user, not with sudo")
+	}
+	return nil
+}
+
+func withControllerLock(ctl *Controller, work func() error) error {
+	if err := ctl.DrainAndLock(); err != nil {
+		return err
+	}
+	onInterrupt(ctl.Release)
+	defer func() {
+		onInterrupt(nil)
+		ctl.Release()
+	}()
+	return work()
+}
+
+func build(ctl *Controller, bases []string, refresh bool) ([]string, error) {
+	var failed []string
+	err := withControllerLock(ctl, func() error {
+		for _, baseID := range bases {
+			if err := ctl.Build(baseID, refresh); err != nil {
+				logError("%s base failed: %v", baseID, err)
+				failed = append(failed, baseID)
+			}
+		}
+		return nil
+	})
+	return failed, err
+}
+
+// Keep the old App available until its last runner has finished and been
+// cleaned up. A non-host can create an App without stopping a controller.
+func applyGitHubConfiguration(ctl *Controller, change func() error) error {
+	if ctl == nil {
+		return change()
+	}
+	wasRunning := serviceRunning(serviceState())
+	err := withControllerLock(ctl, func() error {
+		if exists(ctl.ActiveFile) {
+			return errors.New("a job still needs recovery; wait for the controller to clean it up before changing GitHub settings")
+		}
+		return change()
+	})
+	if err != nil && wasRunning {
+		return errors.Join(err, startService())
+	}
+	return err
+}
+
+// keep is what uninstall keeps in the state folder: what the owner set up,
+// and the logs.
+var keep = map[string]bool{"config.json": true, "github-app.pem": true, "logs": true}
+
+func uninstall(ctl *Controller, yes bool) (int, error) {
+	if !yes {
+		if !interactive() {
+			return 2, usage("add --yes to uninstall without a question")
+		}
+		bases, err := ctl.BaseRecords()
+		if err != nil {
+			return 1, err
+		}
+		names := strings.Join(sortedKeys(bases), ", ")
+		if names == "" {
+			names = "none"
+		}
+		fmt.Printf("This stops the controller after its current job, removes its boot service, and deletes the "+
+			"bases (%s), their VMs and the downloads in %s.\n", names, ctl.Root)
+		fmt.Print("Uninstall home-ci from this host? [y/N] ")
+		var answer string
+		fmt.Scanln(&answer)
+		if !strings.EqualFold(strings.TrimSpace(answer), "y") {
+			return 1, nil
+		}
+	}
+	if err := ctl.DrainAndLock(); err != nil {
+		return 1, err
+	}
+	err := uninstallService()
+	if err == nil {
+		err = ctl.RemoveAll()
+	}
+	ctl.Release()
+	if err != nil {
+		return 1, err
+	}
+	entries, err := os.ReadDir(ctl.Root)
+	if err != nil {
+		return 1, err
+	}
+	for _, entry := range entries {
+		if keep[entry.Name()] {
+			continue
+		}
+		path := filepath.Join(ctl.Root, entry.Name())
+		// Published bases and their parts are read-only.
+		filepath.Walk(path, func(file string, info os.FileInfo, err error) error {
+			if err == nil {
+				os.Chmod(file, info.Mode().Perm()|0o200)
+			}
+			return nil
+		})
+		if err := os.RemoveAll(path); err != nil {
+			return 1, err
+		}
+	}
+	fmt.Printf("home-ci is uninstalled. %s keeps the settings, the App key and the logs: delete it to remove them. "+
+		"If no host uses the GitHub App, uninstall it in GitHub's settings.\n", ctl.Root)
+	return 0, nil
+}
+
+// openBrowser shows an address, and opens it in a browser where it can.
+func openBrowser(address string) {
+	fmt.Println("  " + address)
+	fmt.Println("  (If no browser opens, open that address in a browser on this machine.)")
+	var opener *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		opener = exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
+	case "darwin":
+		opener = exec.Command("open", address)
+	default:
+		opener = exec.Command("xdg-open", address)
+	}
+	if opener.Start() == nil {
+		go opener.Wait()
+	}
+}
+
+// installationWaiter waits until the App is installed on owner, so that the
+// next step can say what it reaches.
+type installationWaiter struct {
+	sleep   func(time.Duration)
+	clock   func() time.Time
+	minutes int
+}
+
+// tokener is the part of GitHub that the wait reads.
+type tokener interface {
+	Token(owner string) (string, error)
+}
+
+func (w installationWaiter) wait(github tokener, owner string, out io.Writer) bool {
+	fmt.Fprintln(out, "Waiting for the installation (Ctrl+C to skip)...")
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt)
+	defer signal.Stop(stop)
+	interruptMu.Lock()
+	childRunning = true // Ctrl+C skips the wait, instead of stopping home-ci.
+	interruptMu.Unlock()
+	defer func() {
+		interruptMu.Lock()
+		childRunning = false
+		interruptMu.Unlock()
+	}()
+	deadline := w.clock().Add(time.Duration(w.minutes) * time.Minute)
+	for {
+		_, err := github.Token(owner)
+		var notInstalled *NotInstalledError
+		if !errors.As(err, &notInstalled) {
+			if err != nil {
+				fmt.Fprintf(out, "The installation is not readable: %v. Once the App is installed, %s shows it.\n",
+					err, command("status"))
+				return false
+			}
+			return true
+		}
+		if w.clock().After(deadline) {
+			fmt.Fprintf(out, "The App is not installed on %s yet. Once it is, %s shows it.\n", owner, command("status"))
+			return false
+		}
+		select {
+		case <-stop:
+			fmt.Fprintf(out, "\nSkipped. Once the App is installed, %s shows it.\n", command("status"))
+			return false
+		default:
+		}
+		w.sleep(5 * time.Second)
+	}
+}
+
+var waitForInstallation = func(github *GitHub, owner string) bool {
+	return installationWaiter{time.Sleep, time.Now, 15}.wait(github, owner, os.Stdout)
+}
+
+// reacher is the part of GitHub that reportReach reads.
+type reacher interface {
+	Reach(owner string) ([]string, []string, error)
+}
+
+// reportReach says which repositories the hosts serve for each account, and
+// why any are left out.
+func reportReach(github reacher, owners []string, out io.Writer) {
+	for _, owner := range owners {
+		served, public, err := github.Reach(owner)
+		if err != nil {
+			fmt.Fprintln(out, wrap(fmt.Sprintf("%s: %v", owner, err)))
+			continue
+		}
+		line := fmt.Sprintf("%s: the hosts run the jobs of %s", owner, count(len(served), "repository", "repositories"))
+		if len(served) > 0 {
+			line += ": " + strings.Join(served, ", ")
+		} else {
+			line += ". Select repositories in the App's installation."
+		}
+		fmt.Fprintln(out, wrap(line))
+		if len(public) > 0 {
+			fmt.Fprintln(out, wrap(fmt.Sprintf("  Left out because they are public: %s. Anyone can open a pull "+
+				"request on a public repository, and a job runs on your hardware; read Security in README.md, then "+
+				"add each with configure-github --public-repository.", strings.Join(public, ", "))))
+		}
+	}
+}
+
+func unique(values []string) []string {
+	var result []string
+	for _, value := range values {
+		if !slices.Contains(result, value) {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+// browserOpener is openBrowser; tests replace it.
+var browserOpener = openBrowser
+
+// createAppStep makes the GitHub App; tests replace it.
+var createAppStep = createApp
+
+func runCreateApp(o *options, root string, settings Record, settingsFile string, ctl *Controller) (*GitHub, error) {
+	others := []string(o.owners)
+	if len(others) > 0 && !o.public {
+		return nil, usage("a private App installs only on the account that owns it. Add --public to serve %s too",
+			strings.Join(others, ", "))
+	}
+	made, err := createAppStep(o.organization, o.name, o.public, nil, browserOpener, 30*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	stored := filepath.Join(root, "github-app.pem")
+	owner := made.Owner.Login
+	owners := unique(append([]string{owner}, others...))
+	github := settingsGitHub(settings)
+	if github == nil {
+		github = Record{}
+	}
+	client, err := NewGitHub(fmt.Sprint(made.ID), []byte(made.PEM), owners, stringList(github["public_repositories"]), nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyGitHubConfiguration(ctl, func() error {
+		if err := os.WriteFile(stored, []byte(made.PEM), 0o600); err != nil {
+			return err
+		}
+		if err := secureKey(stored); err != nil {
+			return err
+		}
+		github["app_id"], github["key"], github["owners"] = fmt.Sprint(made.ID), stored, owners
+		settings["github"] = github
+		return saveJSON(settingsFile, settings)
+	}); err != nil {
+		return nil, err
+	}
+	logInfo("GitHub made the App %s (ID %d) for %s; its key is %s", made.Slug, made.ID, owner, stored)
+	install := made.HTMLURL + "/installations/new"
+	fmt.Println(wrap(fmt.Sprintf("Now install the App on %s, and select the repositories whose jobs to run:", owner)))
+	browserOpener(install)
+	if client != nil && waitForInstallation(client, owner) {
+		reportReach(client, client.Owners, os.Stdout)
+	}
+	for _, other := range others {
+		fmt.Println(wrap(fmt.Sprintf("The owner of %s installs it from the same page: %s", other, install)))
+	}
+	next := []string{"configure-github", "--app-id", fmt.Sprint(made.ID), "--private-key", "FILE"}
+	for _, name := range owners {
+		next = append(next, "--owner", name)
+	}
+	where := "For another host, copy "
+	if ctl == nil {
+		where = "This computer is not a host. On each host, copy "
+	}
+	fmt.Println(wrap(fmt.Sprintf("%s%s there and run there: %s", where, stored, command(next...))))
+	return client, nil
+}
+
+func runConfigureGitHub(o *options, root string, settings Record, settingsFile string, ctl *Controller) (*GitHub, error) {
+	current := settingsGitHub(settings)
+	if current == nil {
+		current = Record{}
+	}
+	appID := o.appID
+	if appID == "" {
+		appID = str(current, "app_id")
+	}
+	keyPath := o.privateKey
+	if keyPath == "" {
+		keyPath = str(current, "key")
+	}
+	if appID == "" || keyPath == "" {
+		return nil, usage("name the App with --app-id ID and --private-key FILE. The App's settings page shows its " +
+			"ID, and can generate a private key; another host's key file is the same key")
+	}
+	keyPath = expandUser(keyPath)
+	key, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, usage("the private key file %s does not exist", keyPath)
+	}
+	public := stringList(current["public_repositories"])
+	if o.publicGiven {
+		public = o.publicRepositories
+	}
+	client, err := NewGitHub(appID, key, o.owners, public, nil)
+	if err != nil {
+		return nil, err
+	}
+	described, err := client.App() // A wrong ID or key fails here, before anything is stored.
+	if err != nil {
+		return nil, err
+	}
+	stored := filepath.Join(root, "github-app.pem")
+	if err := applyGitHubConfiguration(ctl, func() error {
+		if !sameFile(keyPath, stored) {
+			if err := os.WriteFile(stored, key, 0o600); err != nil {
+				return err
+			}
+		}
+		if err := secureKey(stored); err != nil {
+			return err
+		}
+		current["app_id"], current["key"], current["owners"] = appID, stored, []string(o.owners)
+		if len(public) > 0 {
+			current["public_repositories"] = public
+		} else {
+			delete(current, "public_repositories")
+		}
+		settings["github"] = current
+		return saveJSON(settingsFile, settings)
+	}); err != nil {
+		return nil, err
+	}
+	logInfo("This host uses the GitHub App %s (ID %s) for %s", str(described, "slug"), appID, strings.Join(o.owners, ", "))
+	reportReach(client, client.Owners, os.Stdout)
+	return client, nil
+}
+
+func settingsLabels(settings Record) (map[string][]string, error) {
+	extra := map[string][]string{}
+	if raw, ok := settings["labels"].(map[string]any); ok {
+		for name, images := range raw {
+			extra[name] = stringList(images)
+		}
+	}
+	return Labels(extra)
+}
+
+// settingsSchedule reads "refresh": {"week": 0-4, "night": 0-6}.
+func settingsSchedule(settings Record) (Schedule, error) {
+	raw, _ := settings["refresh"].(map[string]any)
+	week, night := num(raw, "week"), num(raw, "night")
+	if week != float64(int(week)) || week < 0 || week >= RefreshSlots ||
+		night != float64(int(night)) || night < 0 || night > 6 {
+		return Schedule{}, fmt.Errorf(`"refresh" in config.json needs "week" from 0 to %d and "night" from 0 `+
+			"(Monday) to 6 (Sunday)", RefreshSlots-1)
+	}
+	return Schedule{Week: int(week), Night: int(night)}, nil
+}
+
+// pickSchedule gives a host without a rebuild schedule a random one.
+func pickSchedule(settings Record) bool {
+	if settings["refresh"] != nil {
+		return false
+	}
+	settings["refresh"] = map[string]any{"week": rand.IntN(RefreshSlots), "night": rand.IntN(7)}
+	return true
+}
+
+func settingsSetup(settings Record) map[string][]string {
+	setup := map[string][]string{}
+	if raw, ok := settings["setup"].(map[string]any); ok {
+		for image, scripts := range raw {
+			setup[image] = stringList(scripts)
+		}
+	}
+	return setup
+}
+
+// stateRoot is StateRoot; tests replace it.
+var stateRoot = StateRoot
+
+// hostBackends is backendsFor; tests replace it.
+var hostBackends = backendsFor
+
+func runCommand(o *options) (int, error) {
+	root := stateRoot()
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return 1, err
+	}
+	logs := map[string]string{"serve": "controller.log", "install": "provisioning.log", "refresh": "provisioning.log",
+		"refresh-due": "provisioning.log"}
+	logFile := ""
+	if name, ok := logs[o.action]; ok {
+		logFile = filepath.Join(root, "logs", name)
+	}
+	if err := setupLogging(logFile); err != nil {
+		return 1, err
+	}
+	settingsFile := filepath.Join(root, "config.json")
+	settings, err := loadRecord(settingsFile)
+	if err != nil {
+		return 1, err
+	}
+	if settings == nil {
+		settings = Record{}
+	}
+	backends := hostBackends(root, settings)
+	if len(backends) == 0 && o.action == "create-app" {
+		// Any computer with a browser can make the App, for example when the
+		// hosts are reached over SSH; the hosts then use its key.
+		_, err := runCreateApp(o, root, settings, settingsFile, nil)
+		return 0, err
+	}
+	if len(backends) == 0 {
+		return 1, errors.New("home-ci runs on a Windows 11 Pro, Enterprise or Education PC with Hyper-V, or on an " +
+			"Apple silicon Mac with macOS 26 or later; this host is neither (README.md, Get started)")
+	}
+	labels, err := settingsLabels(settings)
+	if err != nil {
+		return 1, err
+	}
+	var hub Hub
+	client := githubFor(settings)
+	if client != nil {
+		hub = client
+	}
+	ctl, err := NewController(root, hub, backends, labels, stringList(settings["first"]), settingsSetup(settings))
+	if err != nil {
+		return 1, err
+	}
+	if ctl.Schedule, err = settingsSchedule(settings); err != nil {
+		return 1, err
+	}
+
+	switch o.action {
+	case "serve":
+		if ctl.GitHub == nil {
+			return 1, fmt.Errorf("set up GitHub first: %s, or %s with the App of another host", command("create-app"),
+				command("configure-github"))
+		}
+		return 0, ctl.Serve()
+	case "status":
+		return 0, status(ctl, settings, o.json)
+	}
+	if err := requireAdmin(); err != nil {
+		return 1, err
+	}
+	if o.action == "menu" {
+		return runMenu(ctl), nil
+	}
+	// These build images or check their sources, with the host's tools.
+	switch o.action {
+	case "install", "refresh", "refresh-due", "check-updates":
+		ready, err := prepareHost(o.action != "check-updates")
+		if err != nil {
+			return 1, err
+		}
+		if !ready {
+			return restartExit, nil
+		}
+	}
+	switch o.action {
+	case "check-updates":
+		rows, err := inspect(ctl, true)
+		if err != nil {
+			return 1, err
+		}
+		showImages(os.Stdout, rows)
+		for _, row := range rows {
+			if row.CheckFailed {
+				return 1, nil
+			}
+		}
+		return 0, nil
+	case "upgrade":
+		return upgrade(ctl, o.to, o.check)
+	case "uninstall":
+		return uninstall(ctl, o.yes)
+	}
+	if err := secureRoot(root); err != nil {
+		return 1, err
+	}
+	switch o.action {
+	case "stop":
+		if err := os.WriteFile(ctl.DrainFile, nil, 0o644); err != nil {
+			return 1, err
+		}
+		fmt.Printf("The controller stops after its current job. To start it again: %s\n", command("start"))
+		return 0, nil
+	case "start":
+		if err := removeFile(ctl.DrainFile); err != nil {
+			return 1, err
+		}
+		if err := startService(); err != nil {
+			return 1, err
+		}
+		fmt.Println("The controller is running.")
+		return 0, nil
+	}
+
+	if o.action == "install" && pickSchedule(settings) {
+		if err := saveJSON(settingsFile, settings); err != nil {
+			return 1, err
+		}
+		if ctl.Schedule, err = settingsSchedule(settings); err != nil {
+			return 1, err
+		}
+	}
+
+	var failed []string
+	checkFailed := false
+	switch o.action {
+	case "create-app":
+		made, err := runCreateApp(o, root, settings, settingsFile, ctl)
+		if err != nil {
+			return 1, err
+		}
+		if made != nil {
+			ctl.GitHub = made
+		}
+	case "configure-github":
+		made, err := runConfigureGitHub(o, root, settings, settingsFile, ctl)
+		if err != nil {
+			return 1, err
+		}
+		ctl.GitHub = made
+	default:
+		var bases []string
+		if o.action == "refresh-due" {
+			rows, err := inspect(ctl, true)
+			if err != nil {
+				return 1, err
+			}
+			showImages(os.Stdout, rows)
+			for _, row := range rows {
+				checkFailed = checkFailed || row.CheckFailed
+				if row.Due {
+					bases = append(bases, row.BaseID)
+				}
+			}
+			if len(bases) == 0 {
+				fmt.Println("No image has newer sources.")
+			}
+		} else {
+			var unknown []string
+			for _, baseID := range o.bases {
+				if !slices.Contains(hostBases(), baseID) {
+					unknown = append(unknown, baseID)
+				}
+			}
+			if len(unknown) > 0 {
+				return 2, usage("not an image of this host: %s. This host builds %s", strings.Join(unknown, ", "),
+					strings.Join(hostBases(), ", "))
+			}
+			bases = o.bases
+			if len(bases) == 0 {
+				bases = hostBases()
+			}
+		}
+		if len(bases) > 0 {
+			if failed, err = build(ctl, bases, o.action != "install"); err != nil {
+				return 1, err
+			}
+		}
+		if len(failed) > 0 {
+			logError("These images failed to build: %s. The old image of each, if any, still serves its jobs; the "+
+				"build's log is in %s", strings.Join(failed, ", "), filepath.Join(root, "logs"))
+		}
+	}
+
+	published, err := ctl.BaseRecords()
+	if err != nil {
+		return 1, err
+	}
+	if len(published) > 0 {
+		fmt.Println("Images on this host: " + strings.Join(sortedKeys(published), ", "))
+	}
+	if len(published) > 0 && ctl.GitHub != nil {
+		if err := installService(root); err != nil {
+			return 1, err
+		}
+		if err := startService(); err != nil {
+			return 1, err
+		}
+		fmt.Println("The controller runs at boot and is running now.")
+	}
+	for _, step := range nextSteps(ctl, settings, serviceState()) {
+		fmt.Println(wrap("Next: " + step))
+	}
+	if len(failed) > 0 || checkFailed {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func status(ctl *Controller, settings Record, asJSON bool) error {
+	free, err := freeGiB(ctl.Root)
+	if err != nil {
+		return err
+	}
+	if !asJSON {
+		fmt.Println(statusText(ctl, settings, serviceState(), version(), installedVersion(ctl.Root), free))
+		return nil
+	}
+	bases, err := ctl.BaseRecords()
+	if err != nil {
+		return err
+	}
+	tools, err := ctl.Tools()
+	if err != nil {
+		return err
+	}
+	due, err := ctl.ScheduledBases()
+	if err != nil {
+		return err
+	}
+	if due == nil {
+		due = []string{}
+	}
+	active, _ := loadRecord(ctl.ActiveFile)
+	building, _ := loadRecord(ctl.BuildingFile)
+	var installed any
+	if text := installedVersion(ctl.Root); text != "" {
+		installed = text
+	}
+	data, err := json.MarshalIndent(map[string]any{
+		"version": version(), "installed_version": installed, "bases": bases, "active_job": active,
+		"active_base_build": building, "tools": tools,
+		"refresh":            map[string]any{"week": ctl.Schedule.Week, "night": weekdays[ctl.Schedule.Night]},
+		"scheduled_rebuilds": due, "service": serviceState(), "github_configured": ctl.GitHub != nil,
+		"free_gib": float64(int(free*10+0.5)) / 10, "drain_requested": exists(ctl.DrainFile),
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(data))
+	return nil
+}

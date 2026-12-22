@@ -1,0 +1,4 @@
+# Programs that go build writes here.
+/home-ci
+/home-ci.exe
+/dist/

@@ -1,0 +1,21 @@
+# A repository's mise.toml for home-ci (README.md, What a base contains). The
+# setup step installs what is missing; the next refresh bakes it in.
+[tools]
+node = "24.12.0"
+python = "3.13.11"
+"github:casey/just" = "1.58.0"
+
+# System packages. mise skips an entry whose package manager the machine does
+# not have, so one list serves every image. mise can install Homebrew on
+# Linux too, so a Homebrew entry names macOS.
+[bootstrap.packages]
+"apt:libssl-dev" = "latest"
+"apt:pkg-config" = "latest"
+"brew:openssl@3" = { version = "latest", os = "macos" }
+"winget:Kitware.CMake" = "latest"
+
+[tasks.test]
+run = "just test"
+
+[tasks.build]
+run = "just build"

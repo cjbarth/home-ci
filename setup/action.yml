@@ -1,0 +1,25 @@
+name: home-ci setup
+description: >-
+  Installs the tools and system packages that the checkout's mise config
+  names, exports the tools to later steps, and prints the lines from which
+  home-ci bakes them into its images.
+inputs:
+  working-directory:
+    description: The folder of the mise config, relative to the workspace.
+    default: .
+  packages:
+    description: Install the packages of the config's [bootstrap.packages].
+    default: "true"
+  locked:
+    description: >-
+      Install tools with mise's --locked: "true", "false", or "auto", which
+      uses it when the folder has a mise.lock.
+    default: auto
+  mise-version:
+    description: >-
+      The mise release to install when the machine has no mise, for example
+      2026.12.14, or "latest".
+    default: latest
+runs:
+  using: node24
+  main: index.js

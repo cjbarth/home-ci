@@ -1,0 +1,13 @@
+[Unit]
+Description=Home CI one-job runner (README.md)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/homeci-job --boot
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

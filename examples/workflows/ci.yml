@@ -1,0 +1,38 @@
+# A workflow whose jobs run on home-ci (README.md, Get started). A job needs
+# only its runs-on label; the setup steps are optional (README.md, Faster jobs
+# with mise). Pin the setup action to a release tag.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    # A pull request from a fork runs on GitHub's runner, never on your
+    # hosts (README.md, Security).
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'home-ci-ubuntu-x64' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      # Installs the tools and packages of mise.toml, and prints the lines
+      # from which the next refresh bakes them into the image.
+      - uses: cjbarth/home-ci/setup@main
+      - run: mise run test
+
+  build:
+    # Builds on the other images, for the repository's own branches.
+    if: ${{ !github.event.pull_request.head.repo.fork }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-x64, macos-arm64, ubuntu-arm64]
+    runs-on: home-ci-${{ matrix.image }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cjbarth/home-ci/setup@main
+      - run: mise run build
+        shell: bash
