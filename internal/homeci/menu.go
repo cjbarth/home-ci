@@ -279,10 +279,9 @@ func (m *menu) loop() error {
 }
 
 func (m *menu) configureGitHub() error {
-	fmt.Fprintln(m.out, "\n"+wrap("home-ci connects to GitHub through a GitHub App: you make it once, on your "+
-		"GitHub account, and each of your computers that runs home-ci uses it. Another person who runs home-ci "+
-		"on their own computers makes their own App. It lets home-ci see the jobs that wait in "+
-		"your repositories, and start a runner for each."))
+	fmt.Fprintln(m.out, "\n"+wrap("home-ci reaches GitHub through a GitHub App of your own. You make it once, "+
+		"on your GitHub account, and each of your computers that runs home-ci uses it. The App lets your "+
+		"computers see the jobs that wait in your repositories, and start a runner for each."))
 	made, err := m.yes("Did you already make the App on another computer?")
 	if err != nil {
 		return err

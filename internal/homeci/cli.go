@@ -11,7 +11,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -565,18 +564,7 @@ func uninstall(ctl *Controller, yes bool) (int, error) {
 func openBrowser(address string) {
 	fmt.Println("  " + address)
 	fmt.Println("  (If no browser opens, open that address in a browser on this machine.)")
-	var opener *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		opener = exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
-	case "darwin":
-		opener = exec.Command("open", address)
-	default:
-		opener = exec.Command("xdg-open", address)
-	}
-	if opener.Start() == nil {
-		go opener.Wait()
-	}
+	openURL(address)
 }
 
 // installationWaiter waits until the App is installed on owner, so that the

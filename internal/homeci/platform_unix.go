@@ -5,6 +5,7 @@ package homeci
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
 )
 
@@ -39,6 +40,17 @@ func isAdmin() bool { return os.Geteuid() == 0 }
 func ownWindow() bool { return false }
 
 func elevate([]string) error { return nil }
+
+// openURL opens an address in the default browser.
+func openURL(address string) {
+	opener := exec.Command("xdg-open", address)
+	if runtime.GOOS == "darwin" {
+		opener = exec.Command("open", address)
+	}
+	if opener.Start() == nil {
+		go opener.Wait()
+	}
+}
 
 // detach starts a process in its own session, so it outlives a controller
 // restart.

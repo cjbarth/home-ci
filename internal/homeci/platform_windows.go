@@ -31,6 +31,28 @@ func ownWindow() bool {
 
 // elevate starts this program again, with args, as administrator: Windows
 // asks the person first.
+// openURL opens an address in the default browser, as Windows opens a link.
+// Not rundll32 url.dll: Defender stops a program that starts it.
+func openURL(address string) {
+	shellExecute("open", address, "", "")
+}
+
+// shellExecute opens a file or an address as File Explorer does, with an
+// empty string for no parameters or folder.
+func shellExecute(verb, file, parameters, folder string) bool {
+	text := func(value string) uintptr {
+		if value == "" {
+			return 0
+		}
+		pointer, _ := syscall.UTF16PtrFromString(value)
+		return uintptr(unsafe.Pointer(pointer))
+	}
+	const showNormal = 1
+	// ShellExecuteW returns a value above 32 when it opens the file.
+	r, _, _ := procShellExecute.Call(0, text(verb), text(file), text(parameters), text(folder), showNormal)
+	return r > 32
+}
+
 func elevate(args []string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -44,14 +66,7 @@ func elevate(args []string) error {
 	for i, arg := range args {
 		quoted[i] = syscall.EscapeArg(arg)
 	}
-	verb, _ := syscall.UTF16PtrFromString("runas")
-	file, _ := syscall.UTF16PtrFromString(exe)
-	parameters, _ := syscall.UTF16PtrFromString(strings.Join(quoted, " "))
-	folder, _ := syscall.UTF16PtrFromString(directory)
-	const showNormal = 1
-	// ShellExecuteW returns a value above 32 when it starts the program.
-	if r, _, _ := procShellExecute.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)),
-		uintptr(unsafe.Pointer(parameters)), uintptr(unsafe.Pointer(folder)), showNormal); r <= 32 {
+	if !shellExecute("runas", exe, strings.Join(quoted, " "), directory) {
 		return errors.New("Windows did not start home-ci as administrator")
 	}
 	return nil
