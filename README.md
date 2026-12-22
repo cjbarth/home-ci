@@ -80,7 +80,9 @@ from another computer instead, see Set up a host over SSH.
    Mac, to open its menu, and choose **5. Connect to GitHub**. It asks two
    questions:
    - *Did you already make the App on another computer?* Answer `n` the
-     first time.
+     first time. GitHub makes the App on the account that your browser is
+     signed in to, and home-ci runs the jobs of that account's
+     repositories.
    - *Will home-ci also run jobs for another account's or an
      organization's repositories?* Answer `n` if the repositories are all
      yours. Answer `y` to type the other names, for example your

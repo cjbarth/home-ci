@@ -288,6 +288,8 @@ func (m *menu) configureGitHub() error {
 	}
 	if !made {
 		args := []string{"create-app"}
+		fmt.Fprintln(m.out, wrap("Your browser opens GitHub in a moment. The App is made on the GitHub account "+
+			"that the browser is signed in to, and home-ci runs the jobs of that account's repositories."))
 		more, err := m.yes("Will home-ci also run jobs for another account's or an organization's repositories?")
 		if err != nil {
 			return err
@@ -306,7 +308,8 @@ func (m *menu) configureGitHub() error {
 					"runs the jobs of your account and of these accounts, and of no others."))
 			}
 		}
-		fmt.Fprintln(m.out, wrap("Your browser opens GitHub. Sign in if it asks, and select Create GitHub App. "+
+		fmt.Fprintln(m.out, wrap("Your browser opens GitHub now. Sign in if it asks, with the account to make the "+
+			"App on, and select Create GitHub App. "+
 			"Then GitHub asks where to install it: choose your account and the repositories whose jobs to run."))
 		launch(args...)
 		return nil
