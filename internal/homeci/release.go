@@ -29,6 +29,11 @@ const releaseRepository = "cjbarth/home-ci"
 
 var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
+// edgeTag is the prerelease that holds the newest build of main.
+const edgeTag = "edge"
+
+func isReleaseTag(tag string) bool { return releaseTag.MatchString(tag) || tag == edgeTag }
+
 // version is this program's version: X.Y.Z of a release, else what Go
 // recorded of its build.
 func version() string {
@@ -74,8 +79,8 @@ var releaseAPI = "https://api.github.com"
 func findRelease(tag string) (githubRelease, error) {
 	path := "/repos/" + releaseRepository + "/releases/latest"
 	if tag != "" {
-		if !releaseTag.MatchString(tag) {
-			return githubRelease{}, fmt.Errorf("a release tag is vX.Y.Z, not %s", tag)
+		if !isReleaseTag(tag) {
+			return githubRelease{}, fmt.Errorf("a release tag is vX.Y.Z or %s, not %s", edgeTag, tag)
 		}
 		path = "/repos/" + releaseRepository + "/releases/tags/" + tag
 	}
@@ -103,7 +108,7 @@ func findRelease(tag string) (githubRelease, error) {
 	if err := json.NewDecoder(response.Body).Decode(&found); err != nil {
 		return githubRelease{}, err
 	}
-	if !releaseTag.MatchString(found.Tag) {
+	if !isReleaseTag(found.Tag) {
 		return githubRelease{}, fmt.Errorf("unexpected release tag %s", found.Tag)
 	}
 	return found, nil

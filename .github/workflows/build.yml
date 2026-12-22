@@ -1,0 +1,82 @@
+# Tests every push and pull request. A push to main then publishes its
+# programs as the edge prerelease, and a tag vX.Y.Z makes that release
+# (docs/releasing.md).
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Format
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Vet, for each system
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          GOOS=darwin GOARCH=arm64 go vet ./...
+      - run: go test ./...
+
+  publish:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # A newer push to main replaces an edge build that is still publishing.
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: ${{ github.ref_type == 'branch' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Build the program for each system
+        run: |
+          # A release carries its version. An edge build carries the one that
+          # Go records from the commit, 0.0.0-DATE-COMMIT.
+          flags=
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            flags="-X github.com/cjbarth/home-ci/internal/homeci.Version=$GITHUB_REF_NAME"
+          fi
+          mkdir dist
+          # Keep the symbols: don't add -s -w to shrink the programs. Microsoft
+          # Defender quarantined the stripped Windows program as
+          # Trojan:Win32/Bearfoos.B!ml and passed the same program with symbols.
+          for target in windows/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            os=${target%/*} arch=${target#*/}
+            name=home-ci-$os-$arch
+            if [ "$os" = windows ]; then name=$name.exe; fi
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$flags" -o "dist/$name" ./cmd/home-ci
+          done
+          cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - name: Make the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+      - name: Publish the edge prerelease
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -f edge "$GITHUB_SHA"
+          git push -f origin refs/tags/edge
+          notes="The newest build of main, from $GITHUB_SHA. It is for testing, not a release."
+          if gh release view edge > /dev/null 2>&1; then
+            gh release upload edge dist/* --clobber
+            gh release edit edge --prerelease --latest=false --notes "$notes"
+          else
+            gh release create edge dist/* --verify-tag --prerelease --latest=false \
+              --title "Edge: the newest build of main" --notes "$notes"
+          fi

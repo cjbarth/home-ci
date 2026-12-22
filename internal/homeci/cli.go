@@ -122,7 +122,7 @@ var commands = []commandSpec{
 		}},
 	{"upgrade", "download a release of home-ci and install it", "",
 		func(f *flag.FlagSet, o *options) {
-			f.StringVar(&o.to, "to", "", "a release tag, vX.Y.Z; default: the newest")
+			f.StringVar(&o.to, "to", "", "a release tag, vX.Y.Z, or edge for the newest build of main; default: the newest release")
 			f.BoolVar(&o.check, "check", false, "only show the installed and the newest release")
 		}},
 	{"uninstall", "remove the boot service, the images and the downloads; keep the settings", "",

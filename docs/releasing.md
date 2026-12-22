@@ -15,7 +15,7 @@ release with `upgrade`, and workflows use the setup action of a release.
    git push origin vX.Y.Z
    ```
 
-3. The Release workflow ([`release.yml`](../.github/workflows/release.yml))
+3. The Build workflow ([`build.yml`](../.github/workflows/build.yml))
    runs the tests, builds the program for each system with the version
    `X.Y.Z` in it, and makes the GitHub release, with its files, their
    `SHA256SUMS`, and notes from the commits since the last release.
@@ -28,6 +28,16 @@ release with `upgrade`, and workflows use the setup action of a release.
 
 The download links of README.md, Get started, point to the newest release:
 a release is live once the workflow ends.
+
+## Builds of main
+
+Every push to `main` runs the same workflow, which builds the same files and
+puts them in the `edge` prerelease, in place of the last build's. Its links
+stay the same, for example
+`https://github.com/cjbarth/home-ci/releases/download/edge/home-ci-windows-amd64.exe`.
+`upgrade --to edge` moves a host to it. An edge build's version is the one
+that Go records from its commit, `0.0.0-DATE-COMMIT`. A pull request runs only
+the tests.
 
 Increase the version as [Semantic Versioning](https://semver.org) says. A
 change that an older host or workflow cannot use, such as a new settings

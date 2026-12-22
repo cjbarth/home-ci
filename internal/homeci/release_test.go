@@ -33,11 +33,14 @@ func releaseServer(t *testing.T, releases map[string]string) {
 }
 
 func TestTheNewestOrANamedReleaseIsFound(t *testing.T) {
-	releaseServer(t, map[string]string{"latest": "v0.10.0", "tags/v0.9.0": "v0.9.0"})
+	releaseServer(t, map[string]string{"latest": "v0.10.0", "tags/v0.9.0": "v0.9.0", "tags/edge": "edge"})
 	if found, err := findRelease(""); err != nil || found.Tag != "v0.10.0" || found.asset("SHA256SUMS") == "" {
 		t.Fatalf("%+v %v", found, err)
 	}
 	if found, err := findRelease("v0.9.0"); err != nil || found.Tag != "v0.9.0" {
+		t.Fatalf("%+v %v", found, err)
+	}
+	if found, err := findRelease("edge"); err != nil || found.Tag != "edge" {
 		t.Fatalf("%+v %v", found, err)
 	}
 	for tag, want := range map[string]string{"v9.9.9": "has no release v9.9.9", "nightly": "a release tag is vX.Y.Z",
