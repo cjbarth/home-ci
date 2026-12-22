@@ -613,8 +613,10 @@ no webhook, because the hosts poll.
 permissions, and stores its key on the host. It opens a page on this host in
 a browser, which sends the form to GitHub. Then GitHub sends the browser back
 to the host with a code that the host trades for the key. With
-`--organization NAME`, the organization owns the App. `--name` sets its name,
-which must be unique on GitHub; the form can change it too. To make the App
+`--organization NAME`, the organization owns the App. Its name must be unique
+on GitHub, so it is `home-ci-` and 6 random characters unless `--name` sets
+it; the form can change it too, for example to a name that the owners of
+other accounts recognize. To make the App
 by hand, give it the permissions above and download a private key.
 
 Install the App on each account and organization whose jobs the hosts run,

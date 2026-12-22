@@ -309,7 +309,7 @@ func (m *menu) configureGitHub() error {
 			}
 		}
 		fmt.Fprintln(m.out, wrap("Your browser opens GitHub now. Sign in if it asks, with the account to make the "+
-			"App on, and select Create GitHub App. "+
+			"App on. You can give the App a name that you recognize, then select Create GitHub App. "+
 			"Then GitHub asks where to install it: choose your account and the repositories whose jobs to run."))
 		launch(args...)
 		return nil

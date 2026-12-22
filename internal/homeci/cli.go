@@ -98,7 +98,8 @@ var commands = []commandSpec{
 	{"create-app", "make the GitHub App with GitHub's form and install it on your repositories; start here", "",
 		func(f *flag.FlagSet, o *options) {
 			f.StringVar(&o.organization, "organization", "", "make the App in this organization; default: your personal account")
-			f.StringVar(&o.name, "name", "home-ci", "the App's name, unique on GitHub; GitHub's form can change it")
+			f.StringVar(&o.name, "name", "", "the App's name, unique on GitHub; GitHub's form can change it; default: "+
+				"home-ci- and 6 random characters")
 			f.BoolVar(&o.public, "public", false, "let other accounts install it, so one App serves your account and others")
 			f.Var(&o.owners, "owner", "another account or organization to serve, whose owner installs the App; needs "+
 				"--public. Repeat for more")
@@ -674,7 +675,13 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 		return nil, usage("a private App installs only on the account that owns it. Add --public to serve %s too",
 			strings.Join(others, ", "))
 	}
-	made, err := createAppStep(o.organization, o.name, o.public, nil, browserOpener, 30*time.Minute)
+	name := o.name
+	if name == "" {
+		// GitHub App names are unique on all of GitHub, and home-ci alone is
+		// taken.
+		name = fmt.Sprintf("home-ci-%06x", rand.IntN(1<<24))
+	}
+	made, err := createAppStep(o.organization, name, o.public, nil, browserOpener, 30*time.Minute)
 	if err != nil {
 		return nil, err
 	}
