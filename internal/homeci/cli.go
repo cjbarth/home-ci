@@ -3,6 +3,7 @@ package homeci
 // The commands, their help, and how an error reaches the owner.
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -318,7 +319,25 @@ func watchInterrupts() {
 // --- main --------------------------------------------------------------------------
 
 // Main runs home-ci with its arguments and returns its exit status.
-func Main(args []string) int {
+func Main(args []string) (code int) {
+	// Started from File Explorer, home-ci has a window of its own, which
+	// closes when it ends.
+	if ownWindow() {
+		if !isAdmin() {
+			if err := elevate(args); err == nil {
+				return 0
+			}
+			fmt.Println(wrap("home-ci needs administrator rights. Start it again and choose Yes when Windows " +
+				"asks, or open Terminal (Admin) and run it there."))
+			waitToClose()
+			return 1
+		}
+		defer func() {
+			if code != 0 {
+				waitToClose()
+			}
+		}()
+	}
 	if runtime.GOOS == "darwin" {
 		// For a shell whose profile does not add Homebrew yet.
 		os.Setenv("PATH", os.Getenv("PATH")+":/opt/homebrew/bin:/opt/homebrew/sbin")
@@ -335,7 +354,7 @@ func Main(args []string) int {
 		return 0
 	}
 	handleInterrupts()
-	code, err := runCommand(o)
+	code, err = runCommand(o)
 	if err == nil {
 		return code
 	}
@@ -360,6 +379,12 @@ func Main(args []string) int {
 
 // sentence starts an error with a capital, as the messages read, unless it
 // starts with a name such as home-ci or qemu-img.
+// waitToClose keeps home-ci's own window open until the person has read it.
+func waitToClose() {
+	fmt.Print("\nPress Enter to close this window.")
+	bufio.NewReader(os.Stdin).ReadString('\n')
+}
+
 func sentence(text string) string {
 	word, _, _ := strings.Cut(text, " ")
 	if word == "" || strings.Trim(word, "abcdefghijklmnopqrstuvwxyz") != "" {

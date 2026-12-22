@@ -71,7 +71,9 @@ from another computer instead, see Set up a host over SSH.
      ```
 
    home-ci is this one program, in your home folder. In a new terminal
-   later, `cd ~` goes back to it.
+   later, `cd ~` goes back to it. On the PC, you can also double-click
+   `home-ci.exe`: Windows asks to run it as administrator, and its menu
+   opens.
 
 2. **Make the GitHub App** (minutes, on the first host only). On the PC:
 

@@ -35,6 +35,11 @@ func lockFile(f *os.File) error {
 
 func isAdmin() bool { return os.Geteuid() == 0 }
 
+// ownWindow: a Mac's Terminal keeps its window open after home-ci ends.
+func ownWindow() bool { return false }
+
+func elevate([]string) error { return nil }
+
 // detach starts a process in its own session, so it outlives a controller
 // restart.
 func detach(cmd *exec.Cmd) {

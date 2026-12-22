@@ -3,8 +3,10 @@
 package homeci
 
 import (
+	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -14,7 +16,46 @@ var (
 	procDiskFreeSpaceEx = kernel32.NewProc("GetDiskFreeSpaceExW")
 	procLockFileEx      = kernel32.NewProc("LockFileEx")
 	procIsUserAnAdmin   = syscall.NewLazyDLL("shell32.dll").NewProc("IsUserAnAdmin")
+	procShellExecute    = syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW")
+	procConsoleList     = kernel32.NewProc("GetConsoleProcessList")
 )
+
+// ownWindow reports whether Windows opened this console window for home-ci
+// alone, as it does when File Explorer starts it. The window closes when
+// home-ci ends.
+func ownWindow() bool {
+	ids := make([]uint32, 2)
+	n, _, _ := procConsoleList.Call(uintptr(unsafe.Pointer(&ids[0])), uintptr(len(ids)))
+	return n == 1
+}
+
+// elevate starts this program again, with args, as administrator: Windows
+// asks the person first.
+func elevate(args []string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	directory, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = syscall.EscapeArg(arg)
+	}
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	file, _ := syscall.UTF16PtrFromString(exe)
+	parameters, _ := syscall.UTF16PtrFromString(strings.Join(quoted, " "))
+	folder, _ := syscall.UTF16PtrFromString(directory)
+	const showNormal = 1
+	// ShellExecuteW returns a value above 32 when it starts the program.
+	if r, _, _ := procShellExecute.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)),
+		uintptr(unsafe.Pointer(parameters)), uintptr(unsafe.Pointer(folder)), showNormal); r <= 32 {
+		return errors.New("Windows did not start home-ci as administrator")
+	}
+	return nil
+}
 
 func diskFree(path string) (uint64, error) {
 	name, err := syscall.UTF16PtrFromString(path)
