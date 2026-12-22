@@ -33,14 +33,14 @@ Each host has its own key. Do not copy a key from one host to another.
 
 1. On the new host, open <https://github.com/settings/apps>. Select
    **Edit** next to your App.
-2. At the bottom of the page, under **Private keys**, select **Generate a
-   private key**. Your browser downloads the key.
+2. Select **Credentials**, then the **Key pairs** tab. Make a new key. Your
+   browser downloads it.
 3. In home-ci's menu, select **5** and answer `y`.
 4. Type the App ID, the path of the key and the accounts. To type the path,
    you can drag the key into the window.
 5. home-ci keeps its own copy of the key. Let home-ci delete the download.
 
-To remove a host, delete its key in the App's settings.
+To remove a host, delete its key on the **Key pairs** tab.
 
 The command is `configure-github --app-id ID --private-key FILE --owner
 ACCOUNT`. Use `--owner` one time for each account. To add an account later,

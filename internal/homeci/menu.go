@@ -323,8 +323,7 @@ func (m *menu) configureGitHub() error {
 	fmt.Fprintln(m.out, "This computer gets a key of its own for the App:")
 	fmt.Fprintln(m.out, items(true,
 		"Open https://github.com/settings/apps and select Edit next to your App.",
-		"At the bottom of the page, under Private keys, select Generate a private key. Your browser "+
-			"downloads the key file."))
+		"Select Credentials, then the Key pairs tab, and make a new key. Your browser downloads the key file."))
 	fmt.Fprintln(m.out)
 	appID, err := m.input(wrap("The App ID, at the top of the App's settings (Enter to cancel):") + " ")
 	if err != nil || appID == "" {
