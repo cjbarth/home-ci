@@ -36,8 +36,10 @@ Each host has its own key. Do not copy a key from one host to another.
 2. Select **Credentials**, then the **Key pairs** tab. Make a new key. Your
    browser downloads it.
 3. In home-ci's menu, select **5** and answer `y`.
-4. Type the App ID, the path of the key and the accounts. To type the path,
-   you can drag the key into the window.
+4. Type the App ID and the accounts. home-ci finds the newest key in
+   Downloads. If it asks for the path: on the Mac, drag the key into the
+   window. On the PC, right-click the key in File Explorer, select **Copy as
+   path**, and paste it with Ctrl+V.
 5. home-ci keeps its own copy of the key. Let home-ci delete the download.
 
 To remove a host, delete its key on the **Key pairs** tab.

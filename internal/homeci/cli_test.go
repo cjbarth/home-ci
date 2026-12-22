@@ -414,6 +414,9 @@ func TestTheImageTableWrapsUnderItsStatusColumn(t *testing.T) {
 }
 
 func TestTheMenuAsksWhoseRepositoriesTheAppServes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	var launched []string
 	saved := launch
 	launch = func(args ...string) int { launched = args; return 0 }
@@ -450,5 +453,27 @@ func TestAnAppNameGivesItsID(t *testing.T) {
 	}
 	if _, err := appIDFor("a-private-app"); err == nil || !strings.Contains(err.Error(), "is not an App ID") {
 		t.Fatalf("a private App's name: %v", err)
+	}
+}
+
+func TestTheMenuOffersTheNewestKeyInDownloads(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	downloads := filepath.Join(home, "Downloads")
+	must(t, os.MkdirAll(downloads, 0o755))
+	old, newest := filepath.Join(downloads, "a.2026-01-01.private-key.pem"), filepath.Join(downloads, "a.2026-12-22.private-key.pem")
+	must(t, os.WriteFile(old, nil, 0o600))
+	must(t, os.WriteFile(newest, nil, 0o600))
+	must(t, os.Chtimes(old, time.Unix(1, 0), time.Unix(1, 0)))
+	var launched []string
+	saved := launch
+	launch = func(args ...string) int { launched = args; return 1 }
+	t.Cleanup(func() { launch = saved })
+	var out bytes.Buffer
+	m := &menu{in: bufio.NewReader(strings.NewReader("y\n42\n\nme\n")), out: &out}
+	must(t, m.configureGitHub())
+	if strings.Join(launched, "|") != "configure-github|--app-id|42|--private-key|"+newest+"|--owner|me" {
+		t.Fatalf("launched %q\n%s", launched, out.String())
 	}
 }

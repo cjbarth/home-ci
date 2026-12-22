@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // interactive reports whether stdin is a terminal.
@@ -35,6 +37,23 @@ func (m *menu) input(prompt string) (string, error) {
 		return "", errEndOfInput
 	}
 	return strings.TrimSpace(line), nil
+}
+
+// newestKey is the newest GitHub App key in Downloads, where a browser saves
+// it, or "".
+func newestKey() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	keys, _ := filepath.Glob(filepath.Join(home, "Downloads", "*.private-key.pem"))
+	newest, at := "", time.Time{}
+	for _, key := range keys {
+		if info, err := os.Stat(key); err == nil && info.ModTime().After(at) {
+			newest, at = key, info.ModTime()
+		}
+	}
+	return newest
 }
 
 func (m *menu) yes(prompt string) (bool, error) {
@@ -330,11 +349,28 @@ func (m *menu) configureGitHub() error {
 	if err != nil || appID == "" {
 		return err
 	}
-	path, err := m.input(wrap("The downloaded key file: drag it into this window, or type its path (Enter to "+
-		"cancel):") + " ")
-	path = strings.Trim(path, `"' `)
-	if err != nil || path == "" {
-		return err
+	path := ""
+	if found := newestKey(); found != "" {
+		use, err := m.input(wrap("Use the key file "+found+"?") + " [Y/n] ")
+		if err != nil {
+			return err
+		}
+		if use == "" || strings.EqualFold(use, "y") {
+			path = found
+		}
+	}
+	if path == "" {
+		// An administrator's terminal takes no file dragged from File
+		// Explorer, which runs with fewer rights.
+		hint := "drag it into this window, or type its path"
+		if runtime.GOOS == "windows" {
+			hint = "in File Explorer, right-click it, select Copy as path, and paste it here with Ctrl+V"
+		}
+		path, err = m.input(wrap("The downloaded key file: "+hint+" (Enter to cancel):") + " ")
+		path = strings.Trim(path, `"' `)
+		if err != nil || path == "" {
+			return err
+		}
 	}
 	owners, err := m.input(wrap("The accounts and organizations whose jobs to run, yours too, separated by "+
 		"spaces (Enter to cancel):") + " ")
