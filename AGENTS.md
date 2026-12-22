@@ -29,7 +29,7 @@ change.
 
 - select Create, and then install the App, in the browser (`create-app`);
 - restart Windows when `install` turns on Hyper-V (it exits with 3010);
-- over SSH, run `.\home-ci.exe install` once at the PC itself: winget does
+- over SSH, run `~\home-ci.exe install` once at the PC itself: winget does
   not work in an SSH session before its version 1.31;
 - type their password when home-ci asks for `sudo` on the Mac;
 - turn on virtualization in the firmware, and stop the host from sleeping.

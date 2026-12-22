@@ -45,7 +45,7 @@ account.
 **"winget could not install ...".** In an SSH session, do the step one time
 at the PC ([Hosts](hosts.md#set-up-a-host-over-ssh)).
 
-**"home-ci.exe is not recognized" or "no such file".** Type `cd ~` first.
+**"home-ci.exe is not recognized" or "no such file".** Type the `~` too: `~\home-ci.exe` on the PC, `~/home-ci` on the Mac.
 
 ## Other problems
 
@@ -59,5 +59,5 @@ job, or add it to the repository's mise config.
 
 **Windows or macOS blocks home-ci.** A browser marks its downloads, and the
 system then checks them. Download home-ci with `curl`, as in the README. Or
-remove the mark: type `Unblock-File .\home-ci.exe` on the PC, or
-`xattr -d com.apple.quarantine home-ci` on the Mac.
+remove the mark: type `Unblock-File ~\home-ci.exe` on the PC, or
+`xattr -d com.apple.quarantine ~/home-ci` on the Mac.

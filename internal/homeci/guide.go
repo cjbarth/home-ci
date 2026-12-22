@@ -35,6 +35,13 @@ func program() string {
 			return strings.TrimSuffix(name, ".exe")
 		}
 	}
+	// In the home folder, the same command works from any folder.
+	if home, err := os.UserHomeDir(); err == nil && filepath.Dir(exe) == home {
+		if runtime.GOOS == "windows" {
+			return `~\` + name
+		}
+		return "~/" + name
+	}
 	if here, err := os.Getwd(); err == nil && filepath.Dir(exe) == here {
 		if runtime.GOOS == "windows" {
 			return `.\` + name

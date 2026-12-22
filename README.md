@@ -53,13 +53,13 @@ Do these steps at the host. To use SSH, read
    Release:
 
    ```powershell
-   cd ~; curl.exe -fLo home-ci.exe https://github.com/cjbarth/home-ci/releases/latest/download/home-ci-windows-amd64.exe
+   curl.exe -fLo $HOME\home-ci.exe https://github.com/cjbarth/home-ci/releases/latest/download/home-ci-windows-amd64.exe
    ```
 
    Edge:
 
    ```powershell
-   cd ~; curl.exe -fLo home-ci.exe https://github.com/cjbarth/home-ci/releases/download/edge/home-ci-windows-amd64.exe
+   curl.exe -fLo $HOME\home-ci.exe https://github.com/cjbarth/home-ci/releases/download/edge/home-ci-windows-amd64.exe
    ```
 
    On the Mac, press Command-Space, type `Terminal` and press Return. Then
@@ -68,17 +68,20 @@ Do these steps at the host. To use SSH, read
    Release:
 
    ```sh
-   cd ~ && curl -fLo home-ci https://github.com/cjbarth/home-ci/releases/latest/download/home-ci-darwin-arm64 && chmod +x home-ci
+   curl -fLo ~/home-ci https://github.com/cjbarth/home-ci/releases/latest/download/home-ci-darwin-arm64 && chmod +x ~/home-ci
    ```
 
    Edge:
 
    ```sh
-   cd ~ && curl -fLo home-ci https://github.com/cjbarth/home-ci/releases/download/edge/home-ci-darwin-arm64 && chmod +x home-ci
+   curl -fLo ~/home-ci https://github.com/cjbarth/home-ci/releases/download/edge/home-ci-darwin-arm64 && chmod +x ~/home-ci
    ```
 
-2. **Open the menu.** Type `.\home-ci.exe` on the PC or `./home-ci` on the
-   Mac. On the PC, you can also double-click `home-ci.exe`.
+   home-ci is now in your home folder.
+
+2. **Open the menu.** Type `~\home-ci.exe` on the PC or `~/home-ci` on the
+   Mac. This works in all folders. On the PC, you can also double-click
+   `home-ci.exe` in your home folder.
 3. **Connect to GitHub.** Select **5** and answer the questions. Your
    browser opens GitHub. Select **Create GitHub App**. Then install the App
    on your repositories. On your second host, select **5** and answer `y`.

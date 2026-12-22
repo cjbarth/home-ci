@@ -74,8 +74,8 @@ Windows PC and a Mac, with a test repository that the App reaches:
 In the host's home folder:
 
 ```sh
-./home-ci upgrade                   # Mac
-.\home-ci.exe upgrade               # Windows PC, Terminal (Admin)
+~/home-ci upgrade                   # Mac
+~\home-ci.exe upgrade               # Windows PC, Terminal (Admin)
 ```
 
 `upgrade --check` shows the installed version and the newest release.
