@@ -117,11 +117,11 @@ function formatOptions(options, tool) {
   return pairs.length ? `[${pairs.join(",")}]` : "";
 }
 
-function toolOptions(mise, tool) {
+function toolInfo(mise, tool) {
   try {
-    return formatOptions(JSON.parse(mise(["tool", tool, "--json"])).tool_options || {}, tool);
+    return JSON.parse(mise(["tool", tool, "--json"]));
   } catch (error) {
-    return "";
+    return {};
   }
 }
 
@@ -251,12 +251,14 @@ async function main() {
     }
   }
   for (const [tool, versions] of active) {
-    const configured = toolOptions(mise, tool);
-    for (const [index, version] of versions.entries()) {
-      const locked = formatOptions(lockOptions.get(`${tool}@${version.version}`) || {}, tool);
-      // With one version, the active config overrides old lockfile options.
-      // With several, never copy the first version's options to the others.
-      const extra = index === 0 ? configured || locked : locked;
+    const info = toolInfo(mise, tool);
+    for (const version of versions) {
+      const locked = lockOptions.get(`${tool}@${version.version}`) || {};
+      // The order of mise ls is not necessarily the config order. Only the
+      // version named first by mise tool gets its configured options.
+      const configured = info.active_versions?.[0] === version.version ||
+        (!info.active_versions?.length && versions.length === 1) ? info.tool_options || {} : {};
+      const extra = formatOptions({ ...locked, ...configured }, tool);
       console.log(`HOMECI tool ${tool}${extra}@${version.version}`);
     }
   }

@@ -68,7 +68,7 @@ func fakeMise(here string, args []string) int {
 		}
 		rust := active("1.100.1")
 		if os.Getenv("INPUT_TEST_MULTIPLE") == "true" {
-			rust = `[{"version":"stable","active":true,"installed":true},{"version":"1.100.1","active":true,"installed":true}]`
+			rust = `[{"version":"1.100.1","active":true,"installed":true},{"version":"stable","active":true,"installed":true}]`
 		}
 		fmt.Println(`{"jq": ` + active("1.7.1") + `, "github:BurntSushi/ripgrep": ` + active("14.1.1") +
 			`, "rust": ` + rust + `}`)
@@ -86,7 +86,11 @@ func fakeMise(here string, args []string) int {
 		if args[1] == "github:BurntSushi/ripgrep" {
 			options["bin_path"], options["os"] = ".", "linux"
 		}
-		show(object{"tool_options": options})
+		info := object{"tool_options": options}
+		if args[1] == "rust" && os.Getenv("INPUT_TEST_MULTIPLE") == "true" {
+			info["active_versions"] = []string{"stable", "1.100.1"}
+		}
+		show(info)
 	}
 	return 0
 }
