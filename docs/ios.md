@@ -14,8 +14,9 @@ controller running. You do not need a VPN, another app store or a new VM image.
 2. Select **5. Pair a device**. Follow the Finder instructions.
    Check that Finder shows the device without the USB cable.
 3. Select **2. Add a deployment**. Select the device, repository and workflow.
-   Enter the branch. Select an artifact from the latest successful run,
-   or enter a new artifact name. Select only code you trust.
+   Enter the branch. Home-ci downloads and checks the artifacts from the
+   latest successful run. Select a compatible IPA artifact or enter a
+   new artifact name for a future build. Select only code you trust.
 4. Add the IPA artifact to the workflow if necessary. Option 4 shows an
    example. Home-ci can deploy a previous successful run at the next idle poll.
 
@@ -33,7 +34,7 @@ The host signs the app. Do not put the Apple credentials or signing keys
 in the VM or GitHub.
 
 Upload one file named `app.ipa` in the artifact. The IPA must contain
-`Payload/YourApp.app`. The ZIP limit is 512 MiB. The IPA limit is 1 GiB.
+one `Payload/YourApp.app/Info.plist`. The ZIP limit is 512 MiB. The IPA limit is 1 GiB.
 Use the artifact name from the deployment rule.
 
 If the build does not make an IPA, set `APP_PATH` to the device app bundle.

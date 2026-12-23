@@ -62,7 +62,7 @@ func TestIOSRunSelectsOnlyTrustedSuccessfulRun(t *testing.T) {
 	}
 }
 
-func zipIPA(t *testing.T, names ...string) []byte {
+func testZip(t *testing.T, names []string, contents []byte) []byte {
 	t.Helper()
 	var data bytes.Buffer
 	z := zip.NewWriter(&data)
@@ -71,7 +71,7 @@ func zipIPA(t *testing.T, names ...string) []byte {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.Write([]byte("test ipa")); err != nil {
+		if _, err := f.Write(contents); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -79,6 +79,12 @@ func zipIPA(t *testing.T, names ...string) []byte {
 		t.Fatal(err)
 	}
 	return data.Bytes()
+}
+
+func zipIPA(t *testing.T, names ...string) []byte {
+	t.Helper()
+	ipa := testZip(t, []string{"Payload/Example.app/Info.plist"}, []byte("test plist"))
+	return testZip(t, names, ipa)
 }
 
 func TestIOSArtifactExtractOnlyOneNamedFile(t *testing.T) {
@@ -97,8 +103,17 @@ func TestIOSArtifactExtractOnlyOneNamedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(p); err != nil || string(got) != "test ipa" {
-		t.Fatalf("%s %v", got, err)
+	if got, err := os.ReadFile(p); err != nil || !bytes.Equal(got, testZip(t, []string{"Payload/Example.app/Info.plist"}, []byte("test plist"))) {
+		t.Fatalf("unexpected IPA: %v", err)
+	}
+	for _, invalid := range [][]byte{
+		[]byte("not a ZIP"),
+		testZip(t, []string{"AndroidManifest.xml"}, []byte("not an IPA")),
+		testZip(t, []string{"Payload/A.app/Info.plist", "Payload/B.app/Info.plist"}, []byte("two apps")),
+	} {
+		if _, err := extractIOSIPA(testZip(t, []string{iosIPAName}, invalid), iosArtifact{}, t.TempDir()); err == nil {
+			t.Fatal("accepted invalid IPA")
+		}
 	}
 }
 
@@ -357,7 +372,13 @@ esac
 	m, out := keyMenu(t, &Controller{Root: root}, "1111y")
 	m.in = bufio.NewReader(strings.NewReader("\n"))
 	routes := iosRunRoutes(array{iosRunAnswer(20, 1, "push", "main", repo, "success")}, array{}, true)
-	routes["GET /repos/octo/app/actions/runs/20/artifacts?per_page=100&page=1"] = route(answer{200, object{"artifacts": array{object{"id": 4, "name": iosArtifactName, "size_in_bytes": 1024}, object{"id": 5, "name": "old", "size_in_bytes": 1000, "expired": true}}}, nil})
+	routes["GET /repos/octo/app/actions/runs/20/artifacts?per_page=100&page=1"] = route(answer{200, object{"artifacts": array{
+		object{"id": 4, "name": iosArtifactName, "size_in_bytes": 1024},
+		object{"id": 5, "name": "old", "size_in_bytes": 1000, "expired": true},
+		object{"id": 6, "name": "android-package", "size_in_bytes": 1024},
+	}}, nil})
+	routes["GET /repos/octo/app/actions/artifacts/4/zip"] = route(answer{200, zipIPA(t, iosIPAName), nil})
+	routes["GET /repos/octo/app/actions/artifacts/6/zip"] = route(answer{200, testZip(t, []string{"app.apk"}, []byte("apk")), nil})
 	routes["GET /repos/octo/app/actions/workflows?per_page=100&page=1"] = route(answer{200, object{"workflows": array{
 		object{"name": "Device build", "path": ".github/workflows/ios.yml"},
 		object{"path": ".github/workflows/other.yml"},
@@ -378,7 +399,7 @@ esac
 		t.Fatalf("rules = %v, err = %v", rules, err)
 	}
 	if !strings.Contains(out.String(), "Deployment enabled") || !strings.Contains(out.String(), "1. octo/app") || !strings.Contains(out.String(), "1. Device build (ios.yml)") ||
-		strings.Contains(out.String(), "actions/upload-artifact") || strings.Contains(out.String(), "octo/public") || strings.Contains(out.String(), "octo/archived") || strings.Contains(out.String(), "invalid.yml") || !strings.Contains(out.String(), "1. home-ci-ios") || strings.Contains(out.String(), "2. old") {
+		strings.Contains(out.String(), "actions/upload-artifact") || strings.Contains(out.String(), "octo/public") || strings.Contains(out.String(), "octo/archived") || strings.Contains(out.String(), "invalid.yml") || !strings.Contains(out.String(), "1. home-ci-ios") || strings.Contains(out.String(), "2. old") || strings.Contains(out.String(), "1. android-package") || !strings.Contains(out.String(), `Checking "android-package"... not available:`) {
 		t.Fatalf("unexpected output: %s", out.String())
 	}
 }
@@ -412,10 +433,36 @@ func TestIOSSelectCustomArtifact(t *testing.T) {
 		object{"id": 4, "name": iosArtifactName, "size_in_bytes": 1024},
 		object{"id": 5, "name": "custom-package", "size_in_bytes": 1024},
 	}}, nil})
+	routes["GET /repos/octo/app/actions/artifacts/4/zip"] = route(answer{200, zipIPA(t, iosIPAName), nil})
+	routes["GET /repos/octo/app/actions/artifacts/5/zip"] = route(answer{200, zipIPA(t, iosIPAName), nil})
 	g, _ := newTestGitHub(t, routes, nil, nil)
 	m, out := keyMenu(t, &Controller{Root: t.TempDir()}, "1")
 	got, err := m.chooseIOSArtifact(g, testIOSRule)
 	if err != nil || got != "custom-package" {
 		t.Fatalf("artifact = %q, err = %v, output = %s", got, err, out.String())
+	}
+}
+
+func TestIOSArtifactNameCannotBypassCheck(t *testing.T) {
+	routes := iosRunRoutes(array{iosRunAnswer(20, 1, "push", "main", repo, "success")}, array{}, true)
+	routes["GET /repos/octo/app/actions/runs/20/artifacts?per_page=100&page=1"] = route(answer{200, object{"artifacts": array{
+		object{"id": 4, "name": iosArtifactName, "size_in_bytes": 1024},
+		object{"id": 5, "name": "arbitrary", "size_in_bytes": 1024},
+	}}, nil})
+	// The conventional name is not proof that the contents are an IPA.
+	routes["GET /repos/octo/app/actions/artifacts/4/zip"] = route(answer{200, testZip(t, []string{iosIPAName}, []byte("not an IPA")), nil})
+	routes["GET /repos/octo/app/actions/artifacts/5/zip"] = route(answer{200, zipIPA(t, iosIPAName), nil})
+	g, _ := newTestGitHub(t, routes, nil, nil)
+	root := t.TempDir()
+	m, out := keyMenu(t, &Controller{Root: root}, "2")
+	m.in = bufio.NewReader(strings.NewReader("\nfuture-ios\n"))
+	got, err := m.chooseIOSArtifact(g, testIOSRule)
+	if err != nil || got != "future-ios" || !strings.Contains(out.String(), "This artifact did not pass the check") ||
+		!strings.Contains(out.String(), "1. arbitrary") || strings.Contains(out.String(), "2. "+iosArtifactName) {
+		t.Fatalf("artifact = %q, err = %v, output = %s", got, err, out.String())
+	}
+	files, err := os.ReadDir(root)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("check files left behind: %v %v", files, err)
 	}
 }

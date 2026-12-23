@@ -63,7 +63,7 @@ func (g *GitHub) iosWorkflows(repo string) ([]iosWorkflow, error) {
 	return choices, nil
 }
 
-func (g *GitHub) iosArtifactNames(r IOSDeployment, run iosRun) ([]string, error) {
+func (g *GitHub) iosRunArtifacts(r IOSDeployment, run iosRun) ([]iosArtifact, error) {
 	path := fmt.Sprintf("/repos/%s/actions/runs/%d/artifacts?", r.Repo, run.ID)
 	items, err := g.pages(repoOwner(r.Repo), path, "artifacts")
 	if err != nil {
@@ -73,15 +73,16 @@ func (g *GitHub) iosArtifactNames(r IOSDeployment, run iosRun) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	var names []string
+	var available []iosArtifact
 	for _, a := range artifacts {
-		if a.ID > 0 && !a.Expired && a.Size > 0 && a.Size <= iosMaxArchive &&
-			a.Name != "" && !strings.ContainsAny(a.Name, "\r\n\t|") {
-			names = append(names, a.Name)
+		if !a.Expired && a.Name != "" && !strings.ContainsAny(a.Name, "\r\n\t|") {
+			available = append(available, a)
 		}
 	}
-	slices.Sort(names)
-	return slices.Compact(names), nil
+	slices.SortFunc(available, func(a, b iosArtifact) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	return available, nil
 }
 
 // LatestIOSRun selects only successful push or manual runs on the selected

@@ -3,6 +3,7 @@ package homeci
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -243,11 +244,60 @@ func (m *menu) chooseIOSWorkflow(github *GitHub, repo string) (string, error) {
 	return files[chosen[0]], nil
 }
 
+func (m *menu) checkIOSArtifact(github *GitHub, rule IOSDeployment, artifact iosArtifact) error {
+	if artifact.ID <= 0 || artifact.Size <= 0 || artifact.Size > iosMaxArchive {
+		return fmt.Errorf("invalid artifact size or ID")
+	}
+	dir, err := os.MkdirTemp(m.ctl.Root, "ios-check-")
+	if err != nil {
+		return err
+	}
+	defer removeAll(dir)
+	data, err := github.DownloadIOSArtifact(rule, artifact)
+	if err != nil {
+		return err
+	}
+	_, err = extractIOSIPA(data, artifact, dir)
+	return err
+}
+
+func (m *menu) compatibleIOSArtifacts(github *GitHub, rule IOSDeployment, run iosRun) (valid, unavailable []string, err error) {
+	artifacts, err := github.iosRunArtifacts(rule, run)
+	if err != nil {
+		return nil, nil, err
+	}
+	counts := map[string]int{}
+	for _, a := range artifacts {
+		counts[a.Name]++
+	}
+	for _, a := range artifacts {
+		if slices.Contains(unavailable, a.Name) {
+			continue
+		}
+		fmt.Fprintf(m.out, "Checking %q... ", a.Name)
+		var err error
+		if counts[a.Name] != 1 {
+			err = fmt.Errorf("more than one artifact has this name")
+		} else {
+			err = m.checkIOSArtifact(github, rule, a)
+		}
+		if err != nil {
+			unavailable = append(unavailable, a.Name)
+			fmt.Fprintln(m.out, "not available: "+err.Error())
+		} else {
+			valid = append(valid, a.Name)
+			fmt.Fprintln(m.out, "IPA found.")
+		}
+	}
+	return valid, unavailable, nil
+}
+
 func (m *menu) chooseIOSArtifact(github *GitHub, rule IOSDeployment) (string, error) {
 	// A rule can be configured before a first build. Use the default only
 	// to query the run; the user still selects or enters the artifact name.
 	rule.Artifact = iosArtifactName
 	run, err := github.LatestIOSRun(rule)
+	var valid, unavailable []string
 	if err != nil {
 		if e := new(APIError); !errors.As(err, &e) || e.Status != 404 {
 			return "", err
@@ -257,20 +307,18 @@ func (m *menu) chooseIOSArtifact(github *GitHub, rule IOSDeployment) (string, er
 	} else if run.ID == 0 {
 		fmt.Fprintln(m.out, "\nNo successful run on "+rule.Branch+" yet.")
 	} else {
-		names, err := github.iosArtifactNames(rule, run)
+		fmt.Fprintln(m.out, "\nChecking artifacts from the latest successful run...")
+		valid, unavailable, err = m.compatibleIOSArtifacts(github, rule, run)
 		if err != nil {
 			return "", err
 		}
-		if len(names) > 0 {
-			manual := "Enter a new artifact name"
-			for slices.Contains(names, manual) {
+		if len(valid) > 0 {
+			manual := "Enter a future artifact name"
+			for slices.Contains(valid, manual) {
 				manual += " (not listed)"
 			}
-			fmt.Fprintln(m.out, "\nSelect an artifact from the latest successful run:")
-			if slices.Contains(names, iosArtifactName) {
-				fmt.Fprintln(m.out, "The home-ci default is "+iosArtifactName+".")
-			}
-			chosen, err := m.choose(append(names, manual), false)
+			fmt.Fprintln(m.out, "\nSelect an iOS artifact:")
+			chosen, err := m.choose(append(valid, manual), false)
 			if err != nil || len(chosen) == 0 {
 				return "", err
 			}
@@ -278,15 +326,25 @@ func (m *menu) chooseIOSArtifact(github *GitHub, rule IOSDeployment) (string, er
 				return chosen[0], nil
 			}
 		} else {
-			fmt.Fprintln(m.out, "\nNo available artifacts in the latest successful run.")
+			fmt.Fprintln(m.out, "\nNo compatible iOS artifact in the latest successful run.")
 		}
 	}
-	fmt.Fprintln(m.out, "Use this name in the upload-artifact step (option 4 has an example).")
-	name, err := m.input("Actions artifact name [" + iosArtifactName + "]: ")
-	if name == "" {
-		name = iosArtifactName
+
+	fmt.Fprintln(m.out, "For a future build, upload only app.ipa (see option 4 for an example).")
+	for {
+		name, err := m.input("Future artifact name [" + iosArtifactName + "] (0 to cancel): ")
+		if err != nil || name == "0" {
+			return "", err
+		}
+		if name == "" {
+			name = iosArtifactName
+		}
+		if slices.Contains(unavailable, name) {
+			fmt.Fprintln(m.out, "This artifact did not pass the check. Choose a new name or fix the build first.")
+			continue
+		}
+		return name, nil
 	}
-	return name, err
 }
 
 func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {

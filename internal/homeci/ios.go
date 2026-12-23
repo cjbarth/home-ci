@@ -252,7 +252,34 @@ func extractIOSIPA(data []byte, artifact iosArtifact, dir string) (string, error
 	if n > iosMaxIPA || uint64(n) != f.UncompressedSize64 {
 		return "", fmt.Errorf("invalid IPA size")
 	}
+	if err := validateIOSIPA(path); err != nil {
+		return "", err
+	}
 	return path, nil
+}
+
+// Check the package structure without extracting or executing inner files.
+func validateIOSIPA(path string) error {
+	ipa, err := zip.OpenReader(path)
+	if err != nil {
+		return fmt.Errorf("%s is not a valid ZIP archive: %w", iosIPAName, err)
+	}
+	defer ipa.Close()
+	// An app extension or framework can also have an Info.plist. Only
+	// the main app at Payload/<name>.app/Info.plist identifies the IPA.
+	apps := 0
+	for _, f := range ipa.File {
+		parts := strings.Split(f.Name, "/")
+		if len(parts) == 3 && parts[0] == "Payload" &&
+			strings.HasSuffix(parts[1], ".app") && len(parts[1]) > len(".app") &&
+			parts[2] == "Info.plist" && f.Mode().IsRegular() && f.UncompressedSize64 > 0 {
+			apps++
+		}
+	}
+	if apps != 1 {
+		return fmt.Errorf("%s must contain one Payload/*.app/Info.plist", iosIPAName)
+	}
+	return nil
 }
 
 type iosDeployer struct {
