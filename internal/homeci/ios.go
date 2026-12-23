@@ -69,7 +69,9 @@ func (r IOSDeployment) description() string {
 	return fmt.Sprintf("%s %s (%s), %s -> %s", r.Repo, r.Workflow, r.Branch, r.Artifact, r.UDID)
 }
 
-func iosBinary(root string) string { return filepath.Join(root, "ios", "xtool") }
+func iosBinary(root string) string {
+	return filepath.Join(root, "ios", "xtool-"+xtoolVersion, "xtool")
+}
 
 func readIOSRules(root string) ([]IOSDeployment, error) {
 	var rules []IOSDeployment

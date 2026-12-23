@@ -167,8 +167,18 @@ func (b xtoolBuild) installed(binary string) bool {
 	if !exists(binary) {
 		return false
 	}
+	return b.checkVersion(binary) == nil
+}
+
+func (b xtoolBuild) checkVersion(binary string) error {
 	version, err := b.read(nil, binary, "--version")
-	return err == nil && strings.TrimSpace(version) == "xtool "+xtoolVersion
+	if err != nil {
+		return fmt.Errorf("xtool could not start: %w", err)
+	}
+	if strings.TrimSpace(version) != "xtool "+xtoolVersion {
+		return fmt.Errorf("expected xtool %s, got %q", xtoolVersion, strings.TrimSpace(version))
+	}
+	return nil
 }
 
 func (b xtoolBuild) install(root string) error {
@@ -183,10 +193,12 @@ func (b xtoolBuild) install(root string) error {
 	if err != nil || !swiftCanBuildXTool(version) {
 		return errors.New("xtool needs Swift 6.2 or later. Update the Mac's Xcode command-line tools in Software Update, then select iOS setup again")
 	}
-	if err := os.MkdirAll(filepath.Dir(binary), 0o700); err != nil {
+	runtimeDir := filepath.Dir(binary)
+	parent := filepath.Dir(runtimeDir)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return err
 	}
-	staging, err := os.MkdirTemp(filepath.Dir(binary), "xtool-build-")
+	staging, err := os.MkdirTemp(parent, "xtool-build-")
 	if err != nil {
 		return err
 	}
@@ -217,19 +229,56 @@ func (b xtoolBuild) install(root string) error {
 	if !filepath.IsAbs(binPath) {
 		return errors.New("Swift did not report an absolute binary directory")
 	}
-	built := filepath.Join(binPath, "xtool")
-	fresh := filepath.Join(staging, "xtool")
-	if err := copyFile(built, fresh); err != nil {
+	// SwiftPM links the binary frameworks with @loader_path. Keep them and
+	// the resource bundles alongside the executable, not in the build tree.
+	freshDir := filepath.Join(staging, "runtime")
+	if err := os.Mkdir(freshDir, 0o700); err != nil {
+		return err
+	}
+	files, err := os.ReadDir(binPath)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		name := file.Name()
+		switch filepath.Ext(name) {
+		case ".framework", ".bundle", ".dylib":
+			// ditto preserves the versioned framework's symbolic links.
+			if err := b.show(5*time.Minute, nil, "ditto", filepath.Join(binPath, name), filepath.Join(freshDir, name)); err != nil {
+				return err
+			}
+		}
+	}
+	fresh := filepath.Join(freshDir, "xtool")
+	if err := copyFile(filepath.Join(binPath, "xtool"), fresh); err != nil {
 		return err
 	}
 	if err := os.Chmod(fresh, 0o755); err != nil {
 		return err
 	}
-	if !b.installed(fresh) {
-		return fmt.Errorf("the built xtool did not report version %s", xtoolVersion)
+	// Check the relocated executable without its original frameworks or
+	// resources. Otherwise a successful check could depend on the build tree.
+	if err := os.RemoveAll(source); err != nil {
+		return err
 	}
-	// Keep any old working binary until the new one has passed its version check.
-	return os.Rename(fresh, binary)
+	if err := b.checkVersion(fresh); err != nil {
+		return err
+	}
+	// A working installation was already reused. Replace an incomplete one
+	// only after the new complete runtime passes its startup check.
+	previous := filepath.Join(staging, "previous")
+	if err := os.Rename(runtimeDir, previous); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(freshDir, runtimeDir); err != nil {
+		if exists(previous) {
+			if restoreErr := os.Rename(previous, runtimeDir); restoreErr != nil {
+				return fmt.Errorf("cannot install xtool: %w; cannot restore previous runtime: %v", err, restoreErr)
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 // brewPath is Homebrew, which the Mac's tools come from.

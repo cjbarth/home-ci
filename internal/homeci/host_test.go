@@ -5,6 +5,7 @@ package homeci
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -202,13 +203,14 @@ func TestInstallXTool(t *testing.T) {
 		name, swift, revision  string
 		failBuild, badVersion  bool
 		wantClones, wantBuilds int
-		wantErr                bool
+		wantErr                string
 	}{
-		{"success", "Swift version 6.2", xtoolRevision, false, false, 1, 1, false},
-		{"old tools", "Swift version 6.1", xtoolRevision, false, false, 0, 0, true},
-		{"wrong source", "Swift version 6.2", "wrong", false, false, 1, 0, true},
-		{"build failure", "Swift version 6.2", xtoolRevision, true, false, 1, 1, true},
-		{"wrong binary version", "Swift version 6.2", xtoolRevision, false, true, 1, 1, true},
+		{"success", "Swift version 6.2", xtoolRevision, false, false, 1, 1, ""},
+		{"old tools", "Swift version 6.1", xtoolRevision, false, false, 0, 0, "Swift 6.2"},
+		{"wrong source", "Swift version 6.2", "wrong", false, false, 1, 0, "source revision"},
+		{"build failure", "Swift version 6.2", xtoolRevision, true, false, 1, 1, "build failed"},
+		{"wrong binary version", "Swift version 6.2", xtoolRevision, false, true, 1, 1, "got \"xtool wrong\""},
+		{"startup failure", "Swift version 6.2", xtoolRevision, false, false, 1, 1, "Library not loaded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -238,6 +240,19 @@ func TestInstallXTool(t *testing.T) {
 						return binPath + "\n", nil
 					default:
 						data, err := os.ReadFile(name)
+						if err == nil && string(data) != "xtool old" {
+							if exists(source) {
+								t.Fatal("version check still has access to the source tree")
+							}
+							for _, relative := range []string{"usbmuxd.framework/usbmuxd", "libexample.dylib", "Example.bundle/resource"} {
+								if !exists(filepath.Join(filepath.Dir(name), relative)) {
+									t.Fatalf("runtime is missing %s", relative)
+								}
+							}
+							if tc.name == "startup failure" {
+								return "", errors.New("dyld: Library not loaded")
+							}
+						}
 						return string(data), err
 					}
 				},
@@ -269,7 +284,30 @@ func TestInstallXTool(t *testing.T) {
 						if tc.badVersion {
 							version = "xtool wrong"
 						}
+						framework := filepath.Join(binPath, "usbmuxd.framework")
+						if err := os.MkdirAll(filepath.Join(framework, "Versions", "A"), 0o700); err != nil {
+							return err
+						}
+						if err := os.Symlink("A", filepath.Join(framework, "Versions", "Current")); err != nil {
+							return err
+						}
+						if err := os.Symlink("Versions/Current/usbmuxd", filepath.Join(framework, "usbmuxd")); err != nil {
+							return err
+						}
+						if err := os.Mkdir(filepath.Join(binPath, "Example.bundle"), 0o700); err != nil {
+							return err
+						}
+						for _, relative := range []string{"usbmuxd.framework/Versions/A/usbmuxd", "libexample.dylib", "Example.bundle/resource", "unused.o"} {
+							if err := os.WriteFile(filepath.Join(binPath, relative), []byte("fixture"), 0o600); err != nil {
+								return err
+							}
+						}
 						return os.WriteFile(filepath.Join(binPath, "xtool"), []byte(version), 0o600)
+					case "ditto":
+						if len(args) != 2 || filepath.Dir(args[0]) != binPath || filepath.Base(args[0]) != filepath.Base(args[1]) {
+							t.Fatalf("unexpected runtime copy: %v", args)
+						}
+						return exec.Command("cp", "-R", args[0], args[1]).Run()
 					default:
 						t.Fatalf("unexpected command: %s", name)
 						return nil
@@ -277,29 +315,35 @@ func TestInstallXTool(t *testing.T) {
 				},
 			}
 			err := b.install(root)
-			if (err != nil) != tc.wantErr {
+			if (err != nil) != (tc.wantErr != "") || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			want := "xtool " + xtoolVersion
-			if tc.wantErr {
+			if tc.wantErr != "" {
 				want = "xtool old"
 			}
 			got, err := os.ReadFile(binary)
 			if err != nil || string(got) != want {
 				t.Fatalf("installed: %q, %v", got, err)
 			}
-			if !tc.wantErr {
+			if tc.wantErr == "" {
 				if err := b.install(root); err != nil {
 					t.Fatal(err)
 				}
 				if info, err := os.Stat(binary); err != nil || info.Mode().Perm() != 0o755 {
 					t.Fatalf("wrong installed mode: %v, %v", info, err)
 				}
+				if target, err := os.Readlink(filepath.Join(filepath.Dir(binary), "usbmuxd.framework", "usbmuxd")); err != nil || target != "Versions/Current/usbmuxd" {
+					t.Fatalf("framework link: %q, %v", target, err)
+				}
+				if exists(filepath.Join(filepath.Dir(binary), "unused.o")) {
+					t.Fatal("installed a build object")
+				}
 			}
 			if clones != tc.wantClones || builds != tc.wantBuilds {
 				t.Fatalf("clones=%d builds=%d", clones, builds)
 			}
-			if files, err := os.ReadDir(filepath.Dir(binary)); err != nil || len(files) != 1 {
+			if files, err := os.ReadDir(filepath.Dir(filepath.Dir(binary))); err != nil || len(files) != 1 {
 				t.Fatalf("build files not cleaned up: %v, %v", files, err)
 			}
 		})

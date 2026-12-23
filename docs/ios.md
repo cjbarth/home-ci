@@ -19,8 +19,10 @@ app store, a paid Apple developer account for a basic app, or a new VM image.
 2. Press **3** (Configuration), then **2** (App deployments) in the Mac menu,
    or type `configure-ios`. Select **1. Install xtool and sign in to Apple**.
    Home-ci downloads the pinned xtool 1.26.0 source, checks its revision,
-   builds the standalone CLI and installs it. It reuses the installed
-   version on later runs. You do not need to build xtool manually.
+   builds the standalone CLI and installs it with its runtime libraries.
+   These files stay on this Mac. They are not part of the home-ci release.
+   Home-ci reuses the installed version on later runs. You do not need to
+   build xtool manually.
    If home-ci reports that Swift 6.2 or later is missing, install or update
    Apple's command-line tools or Xcode, then select 1 again.
    Sign in to Apple when asked. Enter the two-factor authentication code
@@ -133,7 +135,7 @@ deployment), to stop future installations to that device from that workflow. An 
   of a signing certificate. Review the reason in `controller.log`. Use
   the same Apple ID and xtool CLI in an interactive terminal if you want
   to approve it. Download your workflow's artifact, extract `app.ipa`, then
-  run `~/.home-ci/ios/xtool install --network --udid DEVICE_UDID app.ipa`.
+  run `~/.home-ci/ios/xtool-1.26.0/xtool install --network --udid DEVICE_UDID app.ipa`.
 - **No artifact:** Check the upload step and its name. The latest successful
   workflow must contain the named artifact. Run the workflow again if the
   artifact expired.
