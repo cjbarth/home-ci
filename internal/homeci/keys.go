@@ -77,10 +77,12 @@ func (m *menu) selectKey() (string, error) {
 		case "q":
 			return "", errEndOfInput
 		case "h", "0":
+			fmt.Fprintln(m.out)
 			return strings.ToLower(answer), nil
 		case "":
 			continue
 		default:
+			fmt.Fprintln(m.out)
 			return answer, nil
 		}
 	}
@@ -90,6 +92,7 @@ func (m *menu) pause() error {
 	if m.key == nil {
 		return nil
 	}
+	fmt.Fprintln(m.out)
 	answer, err := m.keyChoice("Press any key to continue: ")
 	if strings.EqualFold(answer, "q") {
 		return errEndOfInput

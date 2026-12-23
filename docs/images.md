@@ -86,9 +86,15 @@ home-ci rebuilds each image every 5 weeks, at night, to get the updates.
 - Each image has its own week. Each host has a night of the week.
 - The rebuild starts between 01:00 and 06:00, when no job waits.
 - `install` selects the host's week and night at random. Two hosts that
-  serve the same image then rebuild it on different nights. To change them,
-  set `refresh` in the settings ([Hosts](hosts.md#settings)).
-- The menu and `status` show the next rebuild of each image.
+  serve the same image then rebuild it on different nights.
+- Press **1** (Manage images), then **4** (Rebuild schedule) to see the
+  dates, change the day, or change the weekly rotation. The menu previews
+  the new dates before it saves the settings. Each day is in local time,
+  from 01:00 to 06:00 in the morning of that day. The controller reads the
+  new schedule at its next maintenance check; current jobs and builds
+  continue. A newly due image can rebuild in the next maintenance window.
+- **4** (Status and logs), then **1** (Detailed host status), and `status`
+  also show the next rebuild of each image.
 - The old image serves jobs until the new image is ready. If a rebuild
   fails, home-ci tries again after 6 hours or more.
 - A build that stops making progress for one hour fails.

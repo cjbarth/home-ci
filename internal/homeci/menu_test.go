@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func keyMenu(t *testing.T, ctl *Controller, keys string) (*menu, *bytes.Buffer) {
@@ -30,14 +31,14 @@ func TestMenuHierarchyAndSingleKeyBack(t *testing.T) {
 	serviceState = func() string { return "Not installed" }
 	t.Cleanup(func() { serviceState = saved })
 	// h at the root stays there; both h and 0 go back in submenus.
-	m, out := keyMenu(t, ctl, "h1h203h4h5hq")
+	m, out := keyMenu(t, ctl, "h14hh203h4h5hq")
 	if err := m.loop(); !errors.Is(err, errEndOfInput) {
 		t.Fatalf("menu error: %v", err)
 	}
 	for _, want := range []string{
 		"1. Manage images", "2. Manage controller", "3. Configuration",
 		"4. Status and logs", "5. Update home-ci", "0. Exit (q)",
-		"1. Install and start controller", "2. App deployments", "2. View logs", "Update channel:",
+		"1. Install and start controller", "2. App deployments", "2. View logs", "Update channel:", "4. Rebuild schedule", "1. Change rebuild day",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q:\n%s", want, out.String())
@@ -45,6 +46,55 @@ func TestMenuHierarchyAndSingleKeyBack(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "11. Set up") || strings.Contains(out.String(), "View storage requirements") {
 		t.Fatalf("old menu entries: %s", out.String())
+	}
+}
+
+func TestScheduleMenuPreviewsAndSavesDayAndRotation(t *testing.T) {
+	ctl := guideTest(t, nil, nil)
+	path := filepath.Join(ctl.Root, "config.json")
+	must(t, saveJSON(path, Record{"refresh": Record{"week": 0, "night": 0}, "github": Record{"app_id": "123"}}))
+	ctl.Clock = func() float64 { return isoDay(2026, 52, 3) }
+	ctl.Schedule.Zone = time.UTC
+	m, out := keyMenu(t, ctl, "15y 23y 0")
+	must(t, m.rebuildSchedule())
+	settings, err := loadRecord(path)
+	must(t, err)
+	s, err := settingsSchedule(settings)
+	must(t, err)
+	if s.Week != 2 || s.Night != 4 || ctl.Schedule.Week != 2 || ctl.Schedule.Night != 4 || str(settingsGitHub(settings), "app_id") != "123" {
+		t.Fatalf("schedule %+v; settings %+v", s, settings)
+	}
+	if strings.Count(out.String(), "## Proposed rebuild schedule") != 2 || strings.Count(out.String(), "Schedule saved.") != 2 ||
+		!strings.Contains(out.String(), "Day: Friday") || !strings.Contains(out.String(), "Rotation: 3 of 5") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestScheduleMenuCancelLeavesSettingsUnchanged(t *testing.T) {
+	ctl := guideTest(t, nil, nil)
+	path := filepath.Join(ctl.Root, "config.json")
+	must(t, saveJSON(path, Record{"refresh": Record{"week": 0, "night": 0}}))
+	before, err := os.ReadFile(path)
+	must(t, err)
+	m, out := keyMenu(t, ctl, "12n20h")
+	must(t, m.rebuildSchedule())
+	after, err := os.ReadFile(path)
+	must(t, err)
+	if !bytes.Equal(before, after) || strings.Contains(out.String(), "Schedule saved.") {
+		t.Fatal("a cancelled schedule change was saved")
+	}
+}
+
+func TestDetailedStatusHasSpaceAfterSelectionAndBeforePause(t *testing.T) {
+	ctl := guideTest(t, nil, nil)
+	saved := serviceState
+	serviceState = func() string { return "Running" }
+	t.Cleanup(func() { serviceState = saved })
+	m, out := keyMenu(t, ctl, "1 h")
+	must(t, m.diagnostics())
+	if !strings.Contains(out.String(), "Press a key: 1\n\n# home-ci ") ||
+		!strings.Contains(out.String(), "\n\nPress any key to continue:") {
+		t.Fatal(out.String())
 	}
 }
 

@@ -323,6 +323,42 @@ func (c *Controller) ScheduledBases() ([]string, error) {
 	return due, nil
 }
 
+// A schedule change does not need to stop a running job or image build.
+// The controller reads the settings again before starting maintenance.
+func (c *Controller) reloadSchedule() error {
+	settings, err := loadRecord(filepath.Join(c.Root, "config.json"))
+	if err != nil || settings["refresh"] == nil {
+		return err
+	}
+	schedule, err := settingsSchedule(settings)
+	if err != nil {
+		return err
+	}
+	schedule.Zone = c.Schedule.Zone
+	c.Schedule = schedule
+	return nil
+}
+
+func (c *Controller) saveSchedule(schedule Schedule) error {
+	path := filepath.Join(c.Root, "config.json")
+	settings, err := loadRecord(path)
+	if err != nil {
+		return err
+	}
+	if settings == nil {
+		settings = Record{}
+	}
+	settings["refresh"] = map[string]any{"week": schedule.Week, "night": schedule.Night}
+	if _, err := settingsSchedule(settings); err != nil {
+		return err
+	}
+	if err := saveJSON(path, settings); err != nil {
+		return err
+	}
+	c.Schedule = schedule
+	return nil
+}
+
 // RefreshScheduled rebuilds an image; when that fails, the old image serves
 // and the next try is after 6 hours.
 func (c *Controller) RefreshScheduled(baseID string) {
@@ -766,11 +802,17 @@ func (c *Controller) ServeOnce() (bool, error) {
 			logWarn("iOS deployments: %v", err)
 		}
 	}
+	if !MaintenanceHour(c.LocalHour()) {
+		return false, nil
+	}
+	if err := c.reloadSchedule(); err != nil {
+		return false, err
+	}
 	due, err := c.ScheduledBases()
 	if err != nil {
 		return false, err
 	}
-	if len(due) > 0 && MaintenanceHour(c.LocalHour()) {
+	if len(due) > 0 {
 		c.RefreshScheduled(due[0])
 		return true, nil
 	}

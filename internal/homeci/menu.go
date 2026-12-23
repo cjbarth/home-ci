@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -208,7 +209,7 @@ func (m *menu) loop() error {
 			return err
 		}
 		fmt.Fprintln(m.out, "\n"+strings.Join(hostOverview(ctl, settings, state, version(), installedVersion(ctl.Root), free), "\n"))
-		fmt.Fprintln(m.out, nextText(nextSteps(ctl, settings, state)))
+		fmt.Fprintln(m.out, "\n"+nextText(nextSteps(ctl, settings, state)))
 		fmt.Fprintln(m.out, menuOptions)
 		choice, err := m.selectKey()
 		if err != nil {
@@ -292,13 +293,17 @@ func (m *menu) updates() error {
 
 func (m *menu) images() error {
 	for {
+		if err := m.ctl.reloadSchedule(); err != nil {
+			return err
+		}
 		rows, err := inspect(m.ctl, false)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintln(m.out, "\n"+section("Manage images")+"\n")
 		showImages(m.out, rows)
-		fmt.Fprintln(m.out, "\n1. Build missing images\n2. Check for updates\n3. Build or rebuild selected images\n0. Back (h)")
+		fmt.Fprintf(m.out, "\nAutomatic rebuilds: %s, 01:00-06:00 local time.\n", weekdays[m.ctl.Schedule.Night])
+		fmt.Fprintln(m.out, "\n1. Build missing images\n2. Check for updates\n3. Build or rebuild selected images\n4. Rebuild schedule\n0. Back (h)")
 		choice, err := m.selectKey()
 		if err != nil {
 			return err
@@ -345,6 +350,11 @@ func (m *menu) images() error {
 				}
 				err = m.confirmBuild("refresh", chosen)
 			}
+		case "4":
+			if err := m.rebuildSchedule(); err != nil {
+				return err
+			}
+			continue
 		default:
 			fmt.Fprintln(m.out, "Invalid selection.")
 			continue
@@ -355,6 +365,87 @@ func (m *menu) images() error {
 		if err := m.pause(); err != nil {
 			return err
 		}
+	}
+}
+
+func (m *menu) rebuildSchedule() error {
+	for {
+		if err := m.ctl.reloadSchedule(); err != nil {
+			return err
+		}
+		bases, err := m.ctl.BaseRecords()
+		if err != nil {
+			return err
+		}
+		current := m.ctl.Schedule
+		now := m.ctl.Clock()
+		fmt.Fprintln(m.out, rebuildScheduleText("Rebuild schedule", current, bases, now))
+		fmt.Fprintln(m.out, "\n1. Change rebuild day\n2. Change weekly rotation\n0. Back (h)")
+		choice, err := m.selectKey()
+		if err != nil {
+			return err
+		}
+		proposed := current
+		switch choice {
+		case "0", "h":
+			return nil
+		case "1":
+			fmt.Fprintln(m.out, section("Rebuild day")+"\n")
+			chosen, err := m.choose(weekdays, false)
+			if err != nil {
+				return err
+			}
+			if len(chosen) == 0 {
+				continue
+			}
+			proposed.Night = slices.Index(weekdays, chosen[0])
+		case "2":
+			fmt.Fprintln(m.out, section("Weekly rotation")+"\n")
+			fmt.Fprintln(m.out, wrap("Each rotation shifts all images to different weeks. Choose a rotation to preview its dates."))
+			choices := make([]string, RefreshSlots)
+			for i := range choices {
+				option := current
+				option.Week = i
+				choices[i] = fmt.Sprintf("Rotation %d", i+1)
+				if ids := hostBases(); len(ids) > 0 {
+					choices[i] += fmt.Sprintf(" (next %s slot: %s)", ids[0], option.next(ids[0], now).Format("Mon 2006-01-02"))
+				}
+				if i == current.Week {
+					choices[i] += " [current]"
+				}
+			}
+			chosen, err := m.choose(choices, false)
+			if err != nil {
+				return err
+			}
+			if len(chosen) == 0 {
+				continue
+			}
+			proposed.Week = slices.Index(choices, chosen[0])
+		default:
+			fmt.Fprintln(m.out, "Invalid selection.")
+			continue
+		}
+		if proposed == current {
+			fmt.Fprintln(m.out, "The schedule is unchanged.")
+			fmt.Fprintln(m.out)
+			continue
+		}
+		fmt.Fprintln(m.out, "\n"+rebuildScheduleText("Proposed rebuild schedule", proposed, bases, now)+"\n")
+		yes, err := m.yes("Save this schedule?")
+		if err != nil {
+			return err
+		}
+		if yes {
+			if err := m.ctl.saveSchedule(proposed); err != nil {
+				return err
+			}
+			fmt.Fprintln(m.out, "Schedule saved. The controller uses it at its next maintenance check.")
+			if err := m.pause(); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintln(m.out)
 	}
 }
 
@@ -466,6 +557,9 @@ func (m *menu) diagnostics() error {
 			}
 			free, err := freeGiB(m.ctl.Root)
 			if err != nil {
+				return err
+			}
+			if err := m.ctl.reloadSchedule(); err != nil {
 				return err
 			}
 			fmt.Fprintln(m.out, statusText(m.ctl, settings, serviceState(), version(), installedVersion(m.ctl.Root), free))

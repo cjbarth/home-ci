@@ -453,6 +453,20 @@ func TestDueRebuildWaitsForTheNight(t *testing.T) {
 	}
 }
 
+func TestMaintenanceReadsChangedScheduleWithoutRestart(t *testing.T) {
+	c := newControllerTest(t)
+	ctl, backend, _ := c.dueUbuntu(2)
+	path := filepath.Join(ctl.Root, "config.json")
+	must(t, saveJSON(path, Record{"refresh": Record{"week": 1, "night": 4}}))
+	if serveOnce(t, ctl) || len(backend.built) != 0 || ctl.Schedule.Week != 1 || ctl.Schedule.Night != 4 {
+		t.Fatal("the controller used the previous schedule")
+	}
+	must(t, saveJSON(path, Record{"refresh": Record{"week": 0, "night": 0}}))
+	if !serveOnce(t, ctl) || len(backend.built) != 1 {
+		t.Fatal("the controller did not use the new schedule")
+	}
+}
+
 func TestDueRebuildRunsOnceAtNightWithNothingQueued(t *testing.T) {
 	c := newControllerTest(t)
 	ctl, backend, _ := c.dueUbuntu(2)

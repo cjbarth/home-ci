@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -108,6 +109,36 @@ func TestAHostsScheduleShiftsTheWeekAndPicksTheNight(t *testing.T) {
 	}
 	if !s.due("ubuntu-x64", Record{"built_at": isoDay(2026, 50, 1)}, isoDay(2026, 51, 5)) {
 		t.Fatal("not due after its night")
+	}
+}
+
+func TestScheduleUsesTheHostsLocalWeek(t *testing.T) {
+	zone := time.FixedZone("UTC+10", 10*60*60)
+	night := time.Date(2026, 12, 7, 0, 0, 0, 0, zone) // ISO week 50
+	s := Schedule{Zone: zone}
+	now := float64(night.Add(2 * time.Hour).Unix())
+	if !s.since("ubuntu-x64", now).Equal(night) || !s.due("ubuntu-x64", Record{"built_at": float64(night.Add(-time.Hour).Unix())}, now) {
+		t.Fatalf("local Monday maintenance missed: %s", s.since("ubuntu-x64", now))
+	}
+}
+
+func TestRebuildScheduleListsDatesInChronologicalOrder(t *testing.T) {
+	saved := hostBases
+	hostBases = func() []string { return []string{"ubuntu-arm64", "macos-arm64", "windows-arm64"} }
+	t.Cleanup(func() { hostBases = saved })
+	stamp := isoDay(2026, 52, 1)
+	bases := map[string]Record{}
+	for _, id := range hostBases() {
+		bases[id] = Record{"built_at": stamp}
+	}
+	text := rebuildScheduleText("Rebuild schedule", Schedule{Week: 3, Night: 4, Zone: time.UTC}, bases, isoDay(2026, 52, 3))
+	for _, want := range []string{"Day: Friday", "Rotation: 4 of 5", "Fri 2026-12-25", "Fri 2027-01-08", "Fri 2027-01-29"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %s in\n%s", want, text)
+		}
+	}
+	if strings.Index(text, "| macos-arm64") > strings.Index(text, "| ubuntu-arm64") || strings.Index(text, "| ubuntu-arm64") > strings.Index(text, "| windows-arm64") {
+		t.Fatal(text)
 	}
 }
 

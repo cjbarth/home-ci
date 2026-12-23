@@ -130,9 +130,10 @@ func when(timestamp float64) string {
 func hostOverview(ctl *Controller, settings Record, serviceState, version, installed string, free float64) []string {
 	github := settingsGitHub(settings)
 	owners := stringList(github["owners"])
-	head := "home-ci " + version
+	lines := []string{"# home-ci " + version, ""}
+	var details []string
 	if installed != "" && installed != version {
-		head += fmt.Sprintf(" (the boot service runs %s)", installed)
+		details = append(details, "Boot service version: "+installed)
 	}
 	controller := "Controller: " + serviceState
 	if exists(ctl.DrainFile) {
@@ -142,52 +143,86 @@ func hostOverview(ctl *Controller, settings Record, serviceState, version, insta
 	if len(owners) > 0 {
 		gitHub = fmt.Sprintf("GitHub: App %s, serving %s", str(github, "app_id"), strings.Join(owners, ", "))
 	}
-	lines := []string{head, controller, gitHub}
+	details = append(details, controller, gitHub)
 	if public := stringList(github["public_repositories"]); len(public) > 0 {
-		lines = append(lines, "Public repositories served: "+strings.Join(public, ", "))
+		details = append(details, "Public repositories served: "+strings.Join(public, ", "))
 	}
 	var active activeJob
 	if found, _ := loadJSON(ctl.ActiveFile, &active); found {
-		lines = append(lines, fmt.Sprintf("Job: %s, %s, in %s", active.Repo, active.Label, active.VM))
+		details = append(details, fmt.Sprintf("Job: %s, %s, in %s", active.Repo, active.Label, active.VM))
 	} else {
-		lines = append(lines, "Job: none")
+		details = append(details, "Job: none")
 	}
 	var building buildJournal
 	if found, _ := loadJSON(ctl.BuildingFile, &building); found {
-		lines = append(lines, "Image build: "+building.Base)
+		details = append(details, "Image build: "+building.Base)
 	} else {
-		lines = append(lines, "Image build: none")
+		details = append(details, "Image build: none")
 	}
 	if runtime.GOOS == "darwin" {
-		lines = append(lines, iosStatusLines(ctl.Root)...)
+		for _, line := range iosStatusLines(ctl.Root) {
+			details = append(details, strings.TrimSpace(line))
+		}
 	}
 	bases, _ := ctl.BaseRecords()
-	lines = append(lines, fmt.Sprintf("Images: %d/%d built | Free space: %.1f GiB", len(bases), len(hostBases()), free))
-	return lines
+	details = append(details, fmt.Sprintf("Images: %d/%d built", len(bases), len(hostBases())),
+		fmt.Sprintf("Free space: %.1f GiB", free))
+	return append(lines, items(false, details...))
+}
+
+// rebuildScheduleText is shared by the status report and the preview before
+// a schedule change. Due images come first, then upcoming dates in order.
+func rebuildScheduleText(title string, schedule Schedule, bases map[string]Record, now float64) string {
+	type row struct {
+		id, built, rebuild string
+		at                 time.Time
+	}
+	var rows []row
+	for _, id := range hostBases() {
+		record := bases[id]
+		r := row{id: id, built: "Not built", rebuild: "-"}
+		if record != nil {
+			r.built = when(num(record, "built_at"))
+			if schedule.due(id, record, now) {
+				r.at = schedule.since(id, now)
+				r.rebuild = "Due since " + r.at.Format("2006-01-02")
+			} else {
+				r.at = schedule.next(id, now)
+				r.rebuild = r.at.Format("Mon 2006-01-02")
+			}
+		}
+		rows = append(rows, r)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		return !rows[i].at.IsZero() && (rows[j].at.IsZero() || rows[i].at.Before(rows[j].at))
+	})
+	lines := []string{section(title), "",
+		fmt.Sprintf("- Day: %s, 01:00-06:00 local time", weekdays[schedule.Night]),
+		fmt.Sprintf("- Rotation: %d of %d; each image is rebuilt every %d weeks.", schedule.Week+1, RefreshSlots, RefreshSlots),
+		"- Rebuilds start only when no job is waiting. If a window is missed,",
+		"  the rebuild waits for the next available one.", "",
+		"| Image          | Last built       | Next rebuild         |",
+		"|----------------|------------------|----------------------|"}
+	for _, r := range rows {
+		lines = append(lines, fmt.Sprintf("| %-14s | %-16s | %-20s |", r.id, r.built, r.rebuild))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func statusText(ctl *Controller, settings Record, serviceState, version, installed string, free float64) string {
 	lines := hostOverview(ctl, settings, serviceState, version, installed, free)
 	bases, _ := ctl.BaseRecords()
-	lines = append(lines, fmt.Sprintf("Images (each rebuilt every %d weeks, on a %s night from 01:00 to 06:00):",
-		RefreshSlots, weekdays[ctl.Schedule.Night]))
+	lines = append(lines, "", rebuildScheduleText("Rebuild schedule", ctl.Schedule, bases, ctl.Clock()))
 	tools, _ := ctl.Tools()
+	var recordedTools []string
 	for _, baseID := range hostBases() {
-		record := bases[baseID]
-		state := "not built"
-		if record != nil {
-			state = "built " + when(num(record, "built_at"))
-			if rebuild := ctl.Schedule.rebuildDate(baseID, record, ctl.Clock()); rebuild == "due" {
-				state += "; rebuild due"
-			} else {
-				state += "; next rebuild " + rebuild
-			}
-			if recorded := len(tools[baseID]); recorded > 0 {
-				state += "; the next refresh bakes in " + count(recorded, "recorded tool or package",
-					"recorded tools and packages")
-			}
+		if recorded := len(tools[baseID]); recorded > 0 && bases[baseID] != nil {
+			recordedTools = append(recordedTools, baseID+": the next refresh bakes in "+count(recorded,
+				"recorded tool or package", "recorded tools and packages"))
 		}
-		lines = append(lines, fmt.Sprintf("  %-14s %s", baseID, state))
+	}
+	if len(recordedTools) > 0 {
+		lines = append(lines, "", section("Recorded tools and packages"), "", items(false, recordedTools...))
 	}
 	var extra []string
 	for label, images := range ctl.Labels {
@@ -197,13 +232,15 @@ func statusText(ctl *Controller, settings Record, serviceState, version, install
 	}
 	if len(extra) > 0 {
 		sort.Strings(extra)
-		lines = append(lines, "Labels of the settings: "+strings.Join(extra, "; "))
+		lines = append(lines, "", section("Custom runner labels"), "", items(false, extra...))
 	}
-	lines = append(lines, "Storage at "+ctl.Root+":")
+	lines = append(lines, "", section("Storage"), "", "Location: "+ctl.Root, "")
+	var storage []string
 	for _, baseID := range hostBases() {
-		lines = append(lines, fmt.Sprintf("  %s: %d GiB free space required to build", baseID, Bases[baseID].BuildGiB))
+		storage = append(storage, fmt.Sprintf("%s: %d GiB free space required to build", baseID, Bases[baseID].BuildGiB))
 	}
-	lines = append(lines, fmt.Sprintf("Job clones require %d GiB free.", JobFreeGiB), "")
+	storage = append(storage, fmt.Sprintf("Job clones require %d GiB free.", JobFreeGiB))
+	lines = append(lines, items(false, storage...), "")
 	lines = append(lines, nextText(nextSteps(ctl, settings, serviceState)))
 	return strings.Join(lines, "\n")
 }

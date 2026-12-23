@@ -371,15 +371,15 @@ func TestStatusReadsAsText(t *testing.T) {
 	must(t, saveJSON(ctl.ToolsFile, map[string]any{"ubuntu-x64": map[string]any{"jq@1.7.1": map[string]any{}}}))
 	text := statusText(ctl, Record{"github": map[string]any{"app_id": "1", "owners": []any{"octo"}}}, "Running",
 		"0.1.0", "0.1.0", 12.34)
-	for _, want := range []string{"home-ci 0.1.0\n", "GitHub: App 1, serving octo", "ubuntu-x64     built",
-		"the next refresh bakes in 1 recorded tool or package", "windows-x64    not built",
-		"Labels of the settings: ci -> ubuntu-x64", "Free space: 12.3 GiB", "## Next", "- Ready."} {
+	for _, want := range []string{"# home-ci 0.1.0\n\n- Controller:", "GitHub: App 1, serving octo", "| ubuntu-x64     | unknown",
+		"the next refresh bakes in 1 recorded tool or package", "| windows-x64    | Not built",
+		"\n\n## Custom runner labels\n\n- ci -> ubuntu-x64", "Free space: 12.3 GiB", "\n\n## Rebuild schedule\n\n", "\n\n## Storage\n\n", "\n\n## Next\n\n- Ready."} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("no %q in\n%s", want, text)
 		}
 	}
 	if text := statusText(ctl, Record{}, "Running", "0.2.0", "0.1.0", 1); !strings.Contains(text,
-		"home-ci 0.2.0 (the boot service runs 0.1.0)") {
+		"# home-ci 0.2.0\n\n- Boot service version: 0.1.0") {
 		t.Fatalf("status\n%s", text)
 	}
 }

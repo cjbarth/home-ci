@@ -106,7 +106,8 @@ necessary. home-ci writes it when you connect to GitHub.
   and, for Windows, `windows_product_key`. `hyperv` also has
   `lan_isolation`. Do not turn it off.
 - `refresh`: when the host rebuilds its images. home-ci sets it at random.
-  `week` is 0 to 4. `night` is 0 (Monday) to 6 (Sunday).
+  Change it from **1** (Manage images), **4** (Rebuild schedule).
+  In the file, `week` is 0 to 4 and `night` is 0 (Monday) to 6 (Sunday).
 
 ## Update home-ci
 

@@ -52,10 +52,10 @@ func recipeDigest(baseID string, scripts []Script) (string, error) {
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-func weekStart(now float64) time.Time {
-	t := time.Unix(int64(now), 0).UTC()
+func weekStart(now float64, zone *time.Location) time.Time {
+	t := time.Unix(int64(now), 0).In(zone)
 	back := (int(t.Weekday()) + 6) % 7
-	return time.Date(t.Year(), t.Month(), t.Day()-back, 0, 0, 0, 0, time.UTC)
+	return time.Date(t.Year(), t.Month(), t.Day()-back, 0, 0, 0, 0, zone)
 }
 
 func weekSlot(monday time.Time) int {
@@ -75,12 +75,15 @@ type Schedule struct {
 
 var weekdays = []string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
 
-func (s Schedule) night(monday time.Time) time.Time {
-	zone := s.Zone
-	if zone == nil {
-		zone = time.Local
+func (s Schedule) zone() *time.Location {
+	if s.Zone != nil {
+		return s.Zone
 	}
-	return time.Date(monday.Year(), monday.Month(), monday.Day()+s.Night, 0, 0, 0, 0, zone)
+	return time.Local
+}
+
+func (s Schedule) night(monday time.Time) time.Time {
+	return time.Date(monday.Year(), monday.Month(), monday.Day()+s.Night, 0, 0, 0, 0, s.zone())
 }
 
 func (s Schedule) slot(baseID string) int { return (Bases[baseID].RefreshSlot + s.Week) % RefreshSlots }
@@ -89,7 +92,7 @@ func (s Schedule) slot(baseID string) int { return (Bases[baseID].RefreshSlot + 
 // night missed while the host was off included.
 func (s Schedule) since(baseID string, now float64) time.Time {
 	at := time.Unix(int64(now), 0)
-	for monday := weekStart(now); ; monday = monday.AddDate(0, 0, -7) {
+	for monday := weekStart(now, s.zone()); ; monday = monday.AddDate(0, 0, -7) {
 		if night := s.night(monday); weekSlot(monday) == s.slot(baseID) && !night.After(at) {
 			return night
 		}
@@ -99,7 +102,7 @@ func (s Schedule) since(baseID string, now float64) time.Time {
 // next is the start of the next night assigned to an image's rebuild.
 func (s Schedule) next(baseID string, now float64) time.Time {
 	at := time.Unix(int64(now), 0)
-	for monday := weekStart(now); ; monday = monday.AddDate(0, 0, 7) {
+	for monday := weekStart(now, s.zone()); ; monday = monday.AddDate(0, 0, 7) {
 		if night := s.night(monday); weekSlot(monday) == s.slot(baseID) && night.After(at) {
 			return night
 		}
