@@ -130,10 +130,39 @@ func run(name string, args ...string) error {
 // Pin the standalone CLI, not the macOS app whose Keychain needs a GUI
 // login session. The release commit also verifies the source before building it.
 const (
-	xtoolVersion    = "1.26.0"
+	xtoolTag        = "1.26.0"
+	xtoolVersion    = xtoolTag + "-homeci.1"
 	xtoolRevision   = "6aa880a5d767e75980f0cb7e12d02625f45809f5"
 	xtoolRepository = "https://github.com/xtool-org/xtool.git"
 )
+
+// Temporary workaround for xtool-org/xtool#538. The previous Mac provider
+// advertises its real OS version but uses a spelling GrandSlam rejects.
+// Keep the version, build and user agent intact. Use a distinct provider
+// ID so xtool re-provisions rather than reusing the old identity.
+func patchXToolAuth(source string) error {
+	for _, patch := range []struct{ path, old, new string }{
+		{"Sources/XKit/GrandSlam/Anisette/OmnisetteADIProvider.swift",
+			"https://ani.sidestore.io", "https://mac-ani.jkcoxson.com"},
+		{"Sources/XKit/GrandSlam/Anisette/OmnisetteADIProvider.swift",
+			"clientInfo: clientInfo.clientInfo,", `clientInfo: clientInfo.clientInfo.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;"),`},
+		{"Sources/XKit/GrandSlam/Anisette/ADIDataProvider.swift",
+			`"mac-omnisette"`, `"mac-omnisette-homeci-1"`},
+	} {
+		path := filepath.Join(source, filepath.FromSlash(patch.path))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Count(string(data), patch.old) != 1 {
+			return fmt.Errorf("xtool %s authentication patch does not match %s", xtoolTag, patch.path)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(string(data), patch.old, patch.new, 1)), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 var swiftVersionPattern = regexp.MustCompile(`Swift version (\d+)\.(\d+)`)
 
@@ -204,7 +233,7 @@ func (b xtoolBuild) install(root string) error {
 	}
 	defer removeAll(staging)
 	source := filepath.Join(staging, "source")
-	if err := b.show(10*time.Minute, nil, "git", "clone", "--depth", "1", "--branch", xtoolVersion, xtoolRepository, source); err != nil {
+	if err := b.show(10*time.Minute, nil, "git", "clone", "--depth", "1", "--branch", xtoolTag, xtoolRepository, source); err != nil {
 		return err
 	}
 	revision, err := b.read(nil, "git", "-C", source, "rev-parse", "HEAD")
@@ -212,9 +241,12 @@ func (b xtoolBuild) install(root string) error {
 		return err
 	}
 	if strings.TrimSpace(revision) != xtoolRevision {
-		return fmt.Errorf("the xtool %s source revision does not match the pinned revision", xtoolVersion)
+		return fmt.Errorf("the xtool %s source revision does not match the pinned revision", xtoolTag)
 	}
-	// Set the same version as the release. Use the package's macOS binary
+	if err := patchXToolAuth(source); err != nil {
+		return err
+	}
+	// Set the version of our locally patched build. Use the package's macOS binary
 	// dependencies rather than arbitrary local system libraries.
 	env := append(os.Environ(), "XTOOL_VERSION="+xtoolVersion, "XTL_SYSTEM_LIBRARIES=0")
 	args := []string{"build", "--package-path", source, "-c", "release", "--product", "xtool"}

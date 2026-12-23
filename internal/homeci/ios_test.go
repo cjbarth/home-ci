@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -235,5 +236,33 @@ func TestIOSSetupInstructionsUseStandaloneCLI(t *testing.T) {
 		if !strings.Contains(iosWorkflowExample(iosArtifactName), fragment) {
 			t.Errorf("missing %q", fragment)
 		}
+	}
+}
+
+func TestIOSSetupStopsBeforePasswordWhenAnisetteFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Mac host setup")
+	}
+	root := t.TempDir()
+	binary := iosBinary(root)
+	if err := os.MkdirAll(filepath.Dir(binary), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"case \"$1 $2\" in\n" +
+		"\"--version \") echo 'xtool " + xtoolVersion + "';;\n" +
+		"\"ds anisette\") echo 'private headers'; echo 'server failed' >&2; exit 1;;\n" +
+		"*) touch \"$0.login\"; exit 1;;\n" +
+		"esac\n"
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m, out := keyMenu(t, &Controller{Root: root}, "y")
+	err := m.setupIOS()
+	if err == nil || !strings.Contains(err.Error(), "server failed") || strings.Contains(err.Error(), "private headers") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if exists(binary+".login") || strings.Contains(out.String(), "private headers") {
+		t.Fatal("password login ran or anisette headers were printed")
 	}
 }

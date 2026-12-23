@@ -193,6 +193,12 @@ func (m *menu) setupIOS() error {
 		return err
 	}
 	if confirm {
+		fmt.Fprintln(m.out, "Checking Apple authentication (up to one minute)...")
+		// Provisioning needs no password. Detect a stalled service before
+		// asking for credentials, and never print the generated headers.
+		if _, err := runTool(time.Minute, nil, nil, binary, "ds", "anisette"); err != nil {
+			return fmt.Errorf("Apple authentication setup failed: %w", err)
+		}
 		if err := run(binary, "auth", "login", "--mode", "password"); err != nil {
 			return err
 		}

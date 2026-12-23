@@ -18,13 +18,17 @@ app store, a paid Apple developer account for a basic app, or a new VM image.
    `status` for the installed version.
 2. Press **3** (Configuration), then **2** (App deployments) in the Mac menu,
    or type `configure-ios`. Select **1. Install xtool and sign in to Apple**.
-   Home-ci downloads the pinned xtool 1.26.0 source, checks its revision,
-   builds the standalone CLI and installs it with its runtime libraries.
+   Home-ci downloads the pinned xtool 1.26.0 source and checks its revision.
+   It applies a temporary login fix for [xtool issue 538](https://github.com/xtool-org/xtool/issues/538).
+   It builds and installs the standalone CLI with its runtime libraries.
+   The build reports version 1.26.0-homeci.1. It uses the Mac anisette
+   server at mac-ani.jkcoxson.com. Sign in again after this change.
    These files stay on this Mac. They are not part of the home-ci release.
    Home-ci reuses the installed version on later runs. You do not need to
    build xtool manually.
    If home-ci reports that Swift 6.2 or later is missing, install or update
    Apple's command-line tools or Xcode, then select 1 again.
+   Home-ci checks the authentication service before it asks for your password.
    Sign in to Apple when asked. Enter the two-factor authentication code
    and select your development team.
    Pair the unlocked device with Finder over USB. Select **Show this
@@ -135,7 +139,7 @@ deployment), to stop future installations to that device from that workflow. An 
   of a signing certificate. Review the reason in `controller.log`. Use
   the same Apple ID and xtool CLI in an interactive terminal if you want
   to approve it. Download your workflow's artifact, extract `app.ipa`, then
-  run `~/.home-ci/ios/xtool-1.26.0/xtool install --network --udid DEVICE_UDID app.ipa`.
+  run `~/.home-ci/ios/xtool-1.26.0-homeci.1/xtool install --network --udid DEVICE_UDID app.ipa`.
 - **No artifact:** Check the upload step and its name. The latest successful
   workflow must contain the named artifact. Run the workflow again if the
   artifact expired.

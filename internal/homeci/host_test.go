@@ -195,6 +195,44 @@ func TestSwiftCanBuildXTool(t *testing.T) {
 	}
 }
 
+func xtoolAuthFixture(t *testing.T, source string) {
+	t.Helper()
+	dir := filepath.Join(source, "Sources", "XKit", "GrandSlam", "Anisette")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for file, data := range map[string]string{
+		"OmnisetteADIProvider.swift": "https://ani.sidestore.io\nclientInfo: clientInfo.clientInfo,\n",
+		"ADIDataProvider.swift":      `"mac-omnisette"`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPatchXToolAuth(t *testing.T) {
+	source := t.TempDir()
+	xtoolAuthFixture(t, source)
+	if err := patchXToolAuth(source); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(source, "Sources", "XKit", "GrandSlam", "Anisette")
+	for file, want := range map[string]string{
+		"OmnisetteADIProvider.swift": "https://mac-ani.jkcoxson.com\n" +
+			`clientInfo: clientInfo.clientInfo.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;"),` + "\n",
+		"ADIDataProvider.swift": `"mac-omnisette-homeci-1"`,
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil || string(data) != want {
+			t.Fatalf("%s: %q, %v", file, data, err)
+		}
+	}
+	if err := patchXToolAuth(source); err == nil {
+		t.Fatal("accepted a source tree that does not match the patch")
+	}
+}
+
 func TestInstallXTool(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Mac host install")
@@ -208,6 +246,7 @@ func TestInstallXTool(t *testing.T) {
 		{"success", "Swift version 6.2", xtoolRevision, false, false, 1, 1, ""},
 		{"old tools", "Swift version 6.1", xtoolRevision, false, false, 0, 0, "Swift 6.2"},
 		{"wrong source", "Swift version 6.2", "wrong", false, false, 1, 0, "source revision"},
+		{"unexpected patch source", "Swift version 6.2", xtoolRevision, false, false, 1, 0, "authentication patch does not match"},
 		{"build failure", "Swift version 6.2", xtoolRevision, true, false, 1, 1, "build failed"},
 		{"wrong binary version", "Swift version 6.2", xtoolRevision, false, true, 1, 1, "got \"xtool wrong\""},
 		{"startup failure", "Swift version 6.2", xtoolRevision, false, false, 1, 1, "Library not loaded"},
@@ -261,14 +300,22 @@ func TestInstallXTool(t *testing.T) {
 					case "git":
 						clones++
 						source = args[len(args)-1]
-						if !slices.Equal(args, []string{"clone", "--depth", "1", "--branch", xtoolVersion, xtoolRepository, source}) {
+						if !slices.Equal(args, []string{"clone", "--depth", "1", "--branch", xtoolTag, xtoolRepository, source}) {
 							t.Fatalf("unexpected clone: %v", args)
 						}
-						return os.MkdirAll(source, 0o700)
+						xtoolAuthFixture(t, source)
+						if tc.name == "unexpected patch source" {
+							return os.WriteFile(filepath.Join(source, "Sources", "XKit", "GrandSlam", "Anisette", "OmnisetteADIProvider.swift"), []byte("unexpected"), 0o600)
+						}
+						return nil
 					case "swift":
 						builds++
 						if !slices.Contains(env, "XTOOL_VERSION="+xtoolVersion) || !slices.Contains(env, "XTL_SYSTEM_LIBRARIES=0") {
 							t.Fatal("build environment missing")
+						}
+						data, err := os.ReadFile(filepath.Join(source, "Sources", "XKit", "GrandSlam", "Anisette", "ADIDataProvider.swift"))
+						if err != nil || !strings.Contains(string(data), "mac-omnisette-homeci-1") {
+							t.Fatalf("source was not patched before compiling: %q, %v", data, err)
 						}
 						if !slices.Equal(args, []string{"build", "--package-path", source, "-c", "release", "--product", "xtool"}) {
 							t.Fatalf("unexpected build: %v", args)
