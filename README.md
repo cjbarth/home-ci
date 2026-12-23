@@ -125,6 +125,7 @@ all the commands.
 - [GitHub App](docs/github-app.md): more hosts, other accounts and keys.
 - [Images](docs/images.md): what an image contains, faster jobs with mise,
   and rebuilds.
+- [iOS app deployment](docs/ios.md): install a successful iOS build on a paired device (experimental).
 - [Security](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [How it works](docs/how-it-works.md)

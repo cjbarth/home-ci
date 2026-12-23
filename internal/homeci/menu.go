@@ -169,8 +169,7 @@ const menuOptions = `
 7. Stop controller after current job
 8. View logs
 9. View storage requirements
-10. Upgrade home-ci to the newest release
-0. Exit`
+10. Upgrade home-ci to the newest release`
 
 func runMenu(ctl *Controller) int {
 	if !interactive() {
@@ -233,7 +232,14 @@ func (m *menu) loop() error {
 		online = false
 		showImages(m.out, rows)
 		fmt.Fprintln(m.out, "\n"+nextText(nextSteps(ctl, settings, state)))
+		if runtime.GOOS == "darwin" {
+			fmt.Fprintln(m.out, strings.Join(iosStatusLines(ctl.Root), "\n"))
+		}
 		fmt.Fprintln(m.out, menuOptions)
+		if runtime.GOOS == "darwin" {
+			fmt.Fprintln(m.out, "11. Set up iOS app deployment (experimental)")
+		}
+		fmt.Fprintln(m.out, "0. Exit")
 		choice, err := m.input("Select: ")
 		if err != nil {
 			return err
@@ -285,6 +291,12 @@ func (m *menu) loop() error {
 			var upgradeNow bool
 			if upgradeNow, err = m.yes("Upgrade to the newest release?"); upgradeNow {
 				launch("upgrade")
+			}
+		case "11":
+			if runtime.GOOS == "darwin" {
+				launch("configure-ios")
+			} else {
+				fmt.Fprintln(m.out, "iOS deployment is available on the Mac host.")
 			}
 		default:
 			fmt.Fprintln(m.out, "Invalid selection.")

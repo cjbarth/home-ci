@@ -25,6 +25,8 @@
 - The Windows ARM64 image runs in QEMU. During its build, a VNC viewer at
   `127.0.0.1:5901` shows the VM.
 - The state folder is `~/.home-ci`.
+- To install apps from a successful iOS workflow on a paired device, select
+  **11**. See [iOS app deployment](ios.md).
 
 ## Set up a host over SSH
 

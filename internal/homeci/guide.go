@@ -190,6 +190,9 @@ func statusText(ctl *Controller, settings Record, serviceState, version, install
 	} else {
 		lines = append(lines, "Image build: none")
 	}
+	if runtime.GOOS == "darwin" {
+		lines = append(lines, iosStatusLines(ctl.Root)...)
+	}
 	lines = append(lines, fmt.Sprintf("Free space: %.1f GiB", free), "")
 	lines = append(lines, nextText(nextSteps(ctl, settings, serviceState)))
 	return strings.Join(lines, "\n")
