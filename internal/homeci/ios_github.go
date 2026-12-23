@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -31,26 +30,57 @@ func (g *GitHub) iosRepository(r IOSDeployment) error {
 	return fmt.Errorf("home-ci does not serve repository %s", r.Repo)
 }
 
+type iosWorkflow struct {
+	Name     string
+	Filename string
+}
+
 // Use the same Actions read permission as artifact downloads.
-func (g *GitHub) iosWorkflows(repo string) ([]string, error) {
+func (g *GitHub) iosWorkflows(repo string) ([]iosWorkflow, error) {
 	items, err := g.pages(repoOwner(repo), "/repos/"+repo+"/actions/workflows?", "workflows")
 	if err != nil {
 		return nil, err
 	}
 	workflows, err := decodeAll[struct {
+		Name string `json:"name"`
 		Path string `json:"path"`
 	}](items)
 	if err != nil {
 		return nil, err
 	}
-	var names []string
+	var choices []iosWorkflow
+	seen := map[string]bool{}
 	for _, workflow := range workflows {
 		name, ok := strings.CutPrefix(workflow.Path, ".github/workflows/")
-		if ok && iosWorkflowPattern.MatchString(name) {
-			names = append(names, name)
+		if ok && iosWorkflowPattern.MatchString(name) && !seen[name] {
+			seen[name] = true
+			choices = append(choices, iosWorkflow{strings.Join(strings.Fields(workflow.Name), " "), name})
 		}
 	}
-	sort.Strings(names)
+	slices.SortFunc(choices, func(a, b iosWorkflow) int {
+		return strings.Compare(a.Filename, b.Filename)
+	})
+	return choices, nil
+}
+
+func (g *GitHub) iosArtifactNames(r IOSDeployment, run iosRun) ([]string, error) {
+	path := fmt.Sprintf("/repos/%s/actions/runs/%d/artifacts?", r.Repo, run.ID)
+	items, err := g.pages(repoOwner(r.Repo), path, "artifacts")
+	if err != nil {
+		return nil, err
+	}
+	artifacts, err := decodeAll[iosArtifact](items)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, a := range artifacts {
+		if a.ID > 0 && !a.Expired && a.Size > 0 && a.Size <= iosMaxArchive &&
+			a.Name != "" && !strings.ContainsAny(a.Name, "\r\n\t|") {
+			names = append(names, a.Name)
+		}
+	}
+	slices.Sort(names)
 	return slices.Compact(names), nil
 }
 

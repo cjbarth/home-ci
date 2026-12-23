@@ -222,15 +222,71 @@ func (m *menu) chooseIOSWorkflow(github *GitHub, repo string) (string, error) {
 		return "", err
 	}
 	const manual = "Enter a new workflow filename"
+	names := make([]string, 0, len(workflows)+1)
+	files := map[string]string{}
+	for _, workflow := range workflows {
+		label := workflow.Filename
+		if workflow.Name != "" {
+			label = workflow.Name + " (" + workflow.Filename + ")"
+		}
+		names = append(names, label)
+		files[label] = workflow.Filename
+	}
 	fmt.Fprintln(m.out, "\nSelect a workflow:")
-	chosen, err := m.choose(append(workflows, manual), false)
+	chosen, err := m.choose(append(names, manual), false)
 	if err != nil || len(chosen) == 0 {
 		return "", err
 	}
 	if chosen[0] == manual {
 		return m.input("Workflow filename (Enter to cancel): ")
 	}
-	return chosen[0], nil
+	return files[chosen[0]], nil
+}
+
+func (m *menu) chooseIOSArtifact(github *GitHub, rule IOSDeployment) (string, error) {
+	// A rule can be configured before a first build. Use the default only
+	// to query the run; the user still selects or enters the artifact name.
+	rule.Artifact = iosArtifactName
+	run, err := github.LatestIOSRun(rule)
+	if err != nil {
+		if e := new(APIError); !errors.As(err, &e) || e.Status != 404 {
+			return "", err
+		}
+		// A new workflow file need not exist on GitHub yet.
+		fmt.Fprintln(m.out, "\nNo workflow runs found.")
+	} else if run.ID == 0 {
+		fmt.Fprintln(m.out, "\nNo successful run on "+rule.Branch+" yet.")
+	} else {
+		names, err := github.iosArtifactNames(rule, run)
+		if err != nil {
+			return "", err
+		}
+		if len(names) > 0 {
+			manual := "Enter a new artifact name"
+			for slices.Contains(names, manual) {
+				manual += " (not listed)"
+			}
+			fmt.Fprintln(m.out, "\nSelect an artifact from the latest successful run:")
+			if slices.Contains(names, iosArtifactName) {
+				fmt.Fprintln(m.out, "The home-ci default is "+iosArtifactName+".")
+			}
+			chosen, err := m.choose(append(names, manual), false)
+			if err != nil || len(chosen) == 0 {
+				return "", err
+			}
+			if chosen[0] != manual {
+				return chosen[0], nil
+			}
+		} else {
+			fmt.Fprintln(m.out, "\nNo available artifacts in the latest successful run.")
+		}
+	}
+	fmt.Fprintln(m.out, "Use this name in the upload-artifact step (option 4 has an example).")
+	name, err := m.input("Actions artifact name [" + iosArtifactName + "]: ")
+	if name == "" {
+		name = iosArtifactName
+	}
+	return name, err
 }
 
 func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
@@ -286,11 +342,8 @@ func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
 	if rule.Branch == "" {
 		rule.Branch = "main"
 	}
-	if rule.Artifact, err = m.input("Actions artifact name [" + iosArtifactName + "]: "); err != nil {
+	if rule.Artifact, err = m.chooseIOSArtifact(github, rule); err != nil || rule.Artifact == "" {
 		return err
-	}
-	if rule.Artifact == "" {
-		rule.Artifact = iosArtifactName
 	}
 	if err := github.iosRepository(rule); err != nil {
 		return err

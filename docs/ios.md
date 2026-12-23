@@ -14,7 +14,8 @@ controller running. You do not need a VPN, another app store or a new VM image.
 2. Select **5. Pair a device**. Follow the Finder instructions.
    Check that Finder shows the device without the USB cable.
 3. Select **2. Add a deployment**. Select the device, repository and workflow.
-   Enter the branch and artifact name. Select only code you trust.
+   Enter the branch. Select an artifact from the latest successful run,
+   or enter a new artifact name. Select only code you trust.
 4. Add the IPA artifact to the workflow if necessary. Option 4 shows an
    example. Home-ci can deploy a previous successful run at the next idle poll.
 

@@ -354,11 +354,12 @@ func TestIOSAddDeploymentShowsOnlyNextAction(t *testing.T) {
 *) exit 1;;
 esac
 `)
-	m, out := keyMenu(t, &Controller{Root: root}, "111y")
-	m.in = bufio.NewReader(strings.NewReader("\n\n"))
-	routes := iosRunRoutes(array{}, array{}, true)
+	m, out := keyMenu(t, &Controller{Root: root}, "1111y")
+	m.in = bufio.NewReader(strings.NewReader("\n"))
+	routes := iosRunRoutes(array{iosRunAnswer(20, 1, "push", "main", repo, "success")}, array{}, true)
+	routes["GET /repos/octo/app/actions/runs/20/artifacts?per_page=100&page=1"] = route(answer{200, object{"artifacts": array{object{"id": 4, "name": iosArtifactName, "size_in_bytes": 1024}, object{"id": 5, "name": "old", "size_in_bytes": 1000, "expired": true}}}, nil})
 	routes["GET /repos/octo/app/actions/workflows?per_page=100&page=1"] = route(answer{200, object{"workflows": array{
-		object{"path": ".github/workflows/ios.yml"},
+		object{"name": "Device build", "path": ".github/workflows/ios.yml"},
 		object{"path": ".github/workflows/other.yml"},
 		object{"path": "invalid.yml"},
 	}}, nil})
@@ -376,8 +377,8 @@ esac
 	if err != nil || len(rules) != 1 || rules[0] != testIOSRule {
 		t.Fatalf("rules = %v, err = %v", rules, err)
 	}
-	if !strings.Contains(out.String(), "Deployment enabled") || !strings.Contains(out.String(), "1. octo/app") || !strings.Contains(out.String(), "1. ios.yml") ||
-		strings.Contains(out.String(), "actions/upload-artifact") || strings.Contains(out.String(), "octo/public") || strings.Contains(out.String(), "octo/archived") || strings.Contains(out.String(), "invalid.yml") {
+	if !strings.Contains(out.String(), "Deployment enabled") || !strings.Contains(out.String(), "1. octo/app") || !strings.Contains(out.String(), "1. Device build (ios.yml)") ||
+		strings.Contains(out.String(), "actions/upload-artifact") || strings.Contains(out.String(), "octo/public") || strings.Contains(out.String(), "octo/archived") || strings.Contains(out.String(), "invalid.yml") || !strings.Contains(out.String(), "1. home-ci-ios") || strings.Contains(out.String(), "2. old") {
 		t.Fatalf("unexpected output: %s", out.String())
 	}
 }
@@ -391,5 +392,30 @@ func TestIOSChooseNewWorkflow(t *testing.T) {
 	got, err := m.chooseIOSWorkflow(g, testIOSRule.Repo)
 	if err != nil || got != "new.yml" {
 		t.Fatalf("workflow = %q, err = %v", got, err)
+	}
+}
+
+func TestIOSArtifactBeforeFirstBuild(t *testing.T) {
+	routes := iosRunRoutes(array{}, array{}, true)
+	g, _ := newTestGitHub(t, routes, nil, nil)
+	m, out := keyMenu(t, &Controller{Root: t.TempDir()}, "")
+	m.in = bufio.NewReader(strings.NewReader("\n"))
+	got, err := m.chooseIOSArtifact(g, testIOSRule)
+	if err != nil || got != iosArtifactName || !strings.Contains(out.String(), "No successful run") {
+		t.Fatalf("artifact = %q, err = %v, output = %s", got, err, out.String())
+	}
+}
+
+func TestIOSSelectCustomArtifact(t *testing.T) {
+	routes := iosRunRoutes(array{iosRunAnswer(20, 1, "push", "main", repo, "success")}, array{}, true)
+	routes["GET /repos/octo/app/actions/runs/20/artifacts?per_page=100&page=1"] = route(answer{200, object{"artifacts": array{
+		object{"id": 4, "name": iosArtifactName, "size_in_bytes": 1024},
+		object{"id": 5, "name": "custom-package", "size_in_bytes": 1024},
+	}}, nil})
+	g, _ := newTestGitHub(t, routes, nil, nil)
+	m, out := keyMenu(t, &Controller{Root: t.TempDir()}, "1")
+	got, err := m.chooseIOSArtifact(g, testIOSRule)
+	if err != nil || got != "custom-package" {
+		t.Fatalf("artifact = %q, err = %v, output = %s", got, err, out.String())
 	}
 }
