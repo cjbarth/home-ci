@@ -30,6 +30,7 @@ type menu struct {
 }
 
 var errEndOfInput = errors.New("end of input")
+var errMenuUpdated = errors.New("menu program was updated")
 
 func (m *menu) input(prompt string) (string, error) {
 	fmt.Fprint(m.out, prompt)
@@ -179,6 +180,10 @@ func runMenu(ctl *Controller) int {
 	}
 	m := newMenu(ctl)
 	err := m.loop()
+	if errors.Is(err, errMenuUpdated) {
+		// The previous menu runs the old code until its process exits.
+		return launch("menu")
+	}
 	if errors.Is(err, errEndOfInput) {
 		fmt.Fprintln(m.out)
 		return 0
@@ -223,20 +228,63 @@ func (m *menu) loop() error {
 		case "4":
 			err = m.diagnostics()
 		case "5":
-			if launch("upgrade", "--check") == 0 {
-				var yes bool
-				yes, err = m.yes("Upgrade to the newest release?")
-				if err == nil && yes {
-					launch("upgrade")
-				}
-			}
-			if err == nil {
-				err = m.pause()
-			}
+			err = m.updates()
 		default:
 			fmt.Fprintln(m.out, "Invalid selection.")
 		}
 		if err != nil {
+			return err
+		}
+	}
+}
+
+func (m *menu) updates() error {
+	for {
+		current := version()
+		channel := updateChannel(current)
+		other := edgeTag
+		if channel == edgeTag {
+			other = stableChannel
+		}
+		fmt.Fprintln(m.out, "\n"+section("Update home-ci")+"\n")
+		fmt.Fprintln(m.out, "Update channel: "+channel)
+		fmt.Fprintf(m.out, "\n1. Update in current channel (%s)\n2. Switch to %s channel\n0. Back (h)\n", channel, other)
+		choice, err := m.selectKey()
+		if err != nil {
+			return err
+		}
+		to := channel
+		switch choice {
+		case "0", "h":
+			return nil
+		case "1":
+		case "2":
+			to = other
+		default:
+			fmt.Fprintln(m.out, "Invalid selection.")
+			continue
+		}
+		_, target, err := releaseForUpgrade(to, current)
+		if err != nil {
+			fmt.Fprintln(m.out, "home-ci: "+err.Error())
+		} else {
+			fmt.Fprintln(m.out, "This program: "+current+"; selected release: "+target)
+			if target == current && installedVersion(m.ctl.Root) == target {
+				fmt.Fprintln(m.out, "home-ci is up to date.")
+			} else {
+				yes, err := m.yes("Install this version?")
+				if err != nil {
+					return err
+				}
+				if !yes {
+					continue
+				}
+				if launch("upgrade", "--to", to) == 0 {
+					return errMenuUpdated
+				}
+			}
+		}
+		if err := m.pause(); err != nil {
 			return err
 		}
 	}

@@ -43,12 +43,12 @@ jobs:
           go-version: stable
       - name: Build the program for each system
         run: |
-          # A release carries its version. An edge build carries the one that
-          # Go records from the commit, 0.0.0-DATE-COMMIT.
-          flags=
+          # The program uses its version to select the update channel.
+          version="edge-$GITHUB_SHA"
           if [ "$GITHUB_REF_TYPE" = tag ]; then
-            flags="-X github.com/cjbarth/home-ci/internal/homeci.Version=$GITHUB_REF_NAME"
+            version="$GITHUB_REF_NAME"
           fi
+          flags="-X github.com/cjbarth/home-ci/internal/homeci.Version=$version"
           mkdir dist
           # Keep the symbols: don't add -s -w to shrink the programs. Microsoft
           # Defender quarantined the stripped Windows program as
@@ -75,8 +75,8 @@ jobs:
           notes="The newest build of main, from $GITHUB_SHA. It is for testing, not a release. Download it with curl in a terminal, as the README's Get started shows: macOS refuses to open a browser download of home-ci."
           if gh release view edge > /dev/null 2>&1; then
             gh release upload edge dist/* --clobber
-            gh release edit edge --prerelease --latest=false --notes "$notes"
+            gh release edit edge --prerelease --latest=false --title "edge-$GITHUB_SHA" --notes "$notes"
           else
             gh release create edge dist/* --verify-tag --prerelease --latest=false \
-              --title "Edge: the newest build of main" --notes "$notes"
+              --title "edge-$GITHUB_SHA" --notes "$notes"
           fi

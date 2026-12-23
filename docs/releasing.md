@@ -35,9 +35,9 @@ Every push to `main` runs the same workflow, which builds the same files and
 puts them in the `edge` prerelease, in place of the last build's. Its links
 stay the same, for example
 `https://github.com/cjbarth/home-ci/releases/download/edge/home-ci-windows-amd64.exe`.
-`upgrade --to edge` moves a host to it. An edge build's version is the one
-that Go records from its commit, `0.0.0-DATE-COMMIT`. A pull request runs only
-the tests.
+`upgrade --to edge` moves a host to it. An edge build's version is
+`edge-COMMIT`, with the full Git commit SHA. The edge release has this same
+version as its title. A pull request runs only the tests.
 
 Increase the version as [Semantic Versioning](https://semver.org) says. A
 change that an older host or workflow cannot use, such as a new settings
@@ -78,8 +78,13 @@ In the host's home folder:
 ~\home-ci.exe upgrade               # Windows PC, Terminal (Admin)
 ```
 
-`upgrade --check` shows the installed version and the newest release.
-`upgrade --to vX.Y.Z` moves to that release, also an older one.
+`upgrade` stays on the program's current channel (stable or edge).
+`upgrade --check` shows the installed version and the selected release.
+If both the program and the controller are up to date, nothing is installed.
+Press **5** (Update home-ci) in the menu to update or switch channels.
+`upgrade --to stable` moves to the newest stable release.
+`upgrade --to edge` moves to the newest edge build.
+`upgrade --to vX.Y.Z` moves to that stable release, also an older one.
 
 `upgrade` downloads the release's program for the host's system, and checks
 its SHA-256 against the release's `SHA256SUMS`. It replaces the program

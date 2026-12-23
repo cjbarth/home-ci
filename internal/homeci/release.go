@@ -28,14 +28,16 @@ var Version = ""
 const releaseRepository = "cjbarth/home-ci"
 
 var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+var edgeVersion = regexp.MustCompile(`^edge-[0-9a-f]{40}$`)
 
 // edgeTag is the prerelease that holds the newest build of main.
 const edgeTag = "edge"
+const stableChannel = "stable"
 
 func isReleaseTag(tag string) bool { return releaseTag.MatchString(tag) || tag == edgeTag }
 
-// version is this program's version: X.Y.Z of a release, else what Go
-// recorded of its build.
+// version is this program's version: X.Y.Z of a release, edge-COMMIT of a
+// published main build, else what Go recorded of a local build.
 func version() string {
 	if Version != "" {
 		return strings.TrimPrefix(Version, "v")
@@ -44,6 +46,14 @@ func version() string {
 		return strings.TrimPrefix(info.Main.Version, "v")
 	}
 	return "dev"
+}
+
+// The published executable carries its channel. Local builds default to stable.
+func updateChannel(current string) string {
+	if edgeVersion.MatchString(current) {
+		return edgeTag
+	}
+	return stableChannel
 }
 
 // assetName is the release file of home-ci for this system.
@@ -57,10 +67,23 @@ func assetName() string {
 
 type githubRelease struct {
 	Tag    string `json:"tag_name"`
+	Name   string `json:"name"`
 	Assets []struct {
 		Name string `json:"name"`
 		URL  string `json:"browser_download_url"`
 	} `json:"assets"`
+}
+
+// The moving edge tag names a channel, not a version. Publishing sets its
+// release title to the same version that is in the executable.
+func (r githubRelease) version() (string, error) {
+	if r.Tag == edgeTag {
+		if !edgeVersion.MatchString(r.Name) {
+			return "", fmt.Errorf("the edge release has no build version; try again after it is published")
+		}
+		return r.Name, nil
+	}
+	return strings.TrimPrefix(r.Tag, "v"), nil
 }
 
 func (r githubRelease) asset(name string) string {
@@ -75,12 +98,13 @@ func (r githubRelease) asset(name string) string {
 // releaseAPI is GitHub's API, which tests replace.
 var releaseAPI = "https://api.github.com"
 
-// findRelease is the newest release, or the one tagged tag.
+// findRelease is the newest stable release, or the one tagged tag.
 func findRelease(tag string) (githubRelease, error) {
 	path := "/repos/" + releaseRepository + "/releases/latest"
-	if tag != "" {
+	latest := tag == "" || tag == stableChannel
+	if !latest {
 		if !isReleaseTag(tag) {
-			return githubRelease{}, fmt.Errorf("a release tag is vX.Y.Z or %s, not %s", edgeTag, tag)
+			return githubRelease{}, fmt.Errorf("a release tag is vX.Y.Z, %s or %s, not %s", stableChannel, edgeTag, tag)
 		}
 		path = "/repos/" + releaseRepository + "/releases/tags/" + tag
 	}
@@ -96,10 +120,10 @@ func findRelease(tag string) (githubRelease, error) {
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
-		if tag != "" {
+		if !latest {
 			return githubRelease{}, fmt.Errorf("%s has no release %s", releaseRepository, tag)
 		}
-		return githubRelease{}, fmt.Errorf("%s has no release yet", releaseRepository)
+		return githubRelease{}, fmt.Errorf("%s has no stable release yet", releaseRepository)
 	}
 	if response.StatusCode != http.StatusOK {
 		return githubRelease{}, fmt.Errorf("GitHub's releases of %s: HTTP %d", releaseRepository, response.StatusCode)
@@ -108,10 +132,22 @@ func findRelease(tag string) (githubRelease, error) {
 	if err := json.NewDecoder(response.Body).Decode(&found); err != nil {
 		return githubRelease{}, err
 	}
-	if !isReleaseTag(found.Tag) {
+	if latest && !releaseTag.MatchString(found.Tag) || !latest && found.Tag != tag {
 		return githubRelease{}, fmt.Errorf("unexpected release tag %s", found.Tag)
 	}
 	return found, nil
+}
+
+func releaseForUpgrade(to, current string) (githubRelease, string, error) {
+	if to == "" {
+		to = updateChannel(current)
+	}
+	found, err := findRelease(to)
+	if err != nil {
+		return githubRelease{}, "", err
+	}
+	target, err := found.version()
+	return found, target, err
 }
 
 // releaseDigest is the SHA-256 of a file of a release, from its SHA256SUMS.
@@ -195,11 +231,12 @@ var launch = func(args ...string) int {
 	return code
 }
 
-// upgrade moves this program to a release, the newest or the one named, and
-// installs it. It builds no missing image, only the controller, when this
-// host has images (docs/releasing.md, Upgrade a host).
+// upgrade moves this program to the newest release of its channel or the
+// one named. It builds no missing image, only the controller, when this host
+// has images (docs/releasing.md, Upgrade a host).
 func upgrade(ctl *Controller, to string, check bool) (int, error) {
-	found, err := findRelease(to)
+	current := version()
+	found, target, err := releaseForUpgrade(to, current)
 	if err != nil {
 		return 1, err
 	}
@@ -207,13 +244,15 @@ func upgrade(ctl *Controller, to string, check bool) (int, error) {
 	if installed == "" {
 		installed = "none"
 	}
-	target := strings.TrimPrefix(found.Tag, "v")
 	if check {
-		fmt.Printf("Installed: %s; this program: %s; newest release: %s\n", installed, version(), target)
+		fmt.Printf("Installed: %s; this program: %s; selected release: %s\n", installed, current, target)
+		if current == target && installed == target {
+			fmt.Println("home-ci is up to date.")
+		}
 		return 0, nil
 	}
-	if target == version() {
-		if installed == version() {
+	if target == current {
+		if installed == current {
 			fmt.Printf("home-ci %s is installed, the release that you asked for.\n", target)
 			return 0, nil
 		}

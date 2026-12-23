@@ -26,7 +26,7 @@
   `127.0.0.1:5901` shows the VM.
 - The state folder is `~/.home-ci`.
 - To install apps from a successful iOS workflow on a paired device, select
-  **11**. See [iOS app deployment](ios.md).
+  **3** (Configuration), then **2** (App deployments). See [iOS app deployment](ios.md).
 
 ## Set up a host over SSH
 
@@ -110,9 +110,12 @@ necessary. home-ci writes it when you connect to GitHub.
 
 ## Update home-ci
 
-Press **5** (Update home-ci) in the menu, or type `upgrade`. home-ci
-downloads the newest release, checks it against `SHA256SUMS` and installs it. `upgrade --to edge`
-installs the newest build of `main`, for tests.
+Press **5** (Update home-ci) in the menu. Press **1** to update in the
+current channel, or **2** to switch channels. The stable channel has tested
+releases. The edge channel has the newest build of `main`, for tests.
+The program's version identifies its channel. You can also use `upgrade`
+to update in the current channel, `upgrade --to stable` or `upgrade --to edge`.
+home-ci checks the download against `SHA256SUMS` before installation.
 
 ## Remove home-ci
 

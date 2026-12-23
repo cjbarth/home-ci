@@ -14,6 +14,9 @@ import (
 	"testing"
 )
 
+const testEdgeVersion = "edge-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const olderEdgeVersion = "edge-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
 // releaseServer answers for GitHub's releases of home-ci.
 func releaseServer(t *testing.T, releases map[string]string) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -23,7 +26,11 @@ func releaseServer(t *testing.T, releases map[string]string) {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(object{"tag_name": tag, "assets": array{
+		name := tag
+		if tag == edgeTag {
+			name = testEdgeVersion
+		}
+		json.NewEncoder(w).Encode(object{"tag_name": tag, "name": name, "assets": array{
 			object{"name": "SHA256SUMS", "browser_download_url": "https://example.invalid/SHA256SUMS"}}})
 	}))
 	t.Cleanup(server.Close)
@@ -35,6 +42,9 @@ func releaseServer(t *testing.T, releases map[string]string) {
 func TestTheNewestOrANamedReleaseIsFound(t *testing.T) {
 	releaseServer(t, map[string]string{"latest": "v0.10.0", "tags/v0.9.0": "v0.9.0", "tags/edge": "edge"})
 	if found, err := findRelease(""); err != nil || found.Tag != "v0.10.0" || found.asset("SHA256SUMS") == "" {
+		t.Fatalf("%+v %v", found, err)
+	}
+	if found, err := findRelease(stableChannel); err != nil || found.Tag != "v0.10.0" {
 		t.Fatalf("%+v %v", found, err)
 	}
 	if found, err := findRelease("v0.9.0"); err != nil || found.Tag != "v0.9.0" {
@@ -53,8 +63,43 @@ func TestTheNewestOrANamedReleaseIsFound(t *testing.T) {
 
 func TestNoReleaseYetSaysSo(t *testing.T) {
 	releaseServer(t, map[string]string{})
-	if _, err := findRelease(""); err == nil || !strings.Contains(err.Error(), "has no release yet") {
+	if _, err := findRelease(""); err == nil || !strings.Contains(err.Error(), "has no stable release yet") {
 		t.Fatalf("error %v", err)
+	}
+}
+
+func TestReleaseForUpgradeKeepsTheChannelUnlessSelected(t *testing.T) {
+	releaseServer(t, map[string]string{"latest": "v1.0.0", "tags/v0.9.0": "v0.9.0", "tags/edge": edgeTag})
+	for _, tc := range []struct{ current, to, want string }{
+		{olderEdgeVersion, "", testEdgeVersion},
+		{"0.9.0", "", "1.0.0"},
+		{"dev", "", "1.0.0"},
+		{olderEdgeVersion, stableChannel, "1.0.0"},
+		{"1.0.0", edgeTag, testEdgeVersion},
+		{testEdgeVersion, "v0.9.0", "0.9.0"},
+	} {
+		_, target, err := releaseForUpgrade(tc.to, tc.current)
+		if err != nil || target != tc.want {
+			t.Fatalf("%+v: target %s, error %v", tc, target, err)
+		}
+	}
+}
+
+func TestEdgeNeedsNoStableRelease(t *testing.T) {
+	releaseServer(t, map[string]string{"tags/edge": edgeTag})
+	if _, target, err := releaseForUpgrade("", olderEdgeVersion); err != nil || target != testEdgeVersion {
+		t.Fatalf("target %s, error %v", target, err)
+	}
+	if _, _, err := releaseForUpgrade(stableChannel, olderEdgeVersion); err == nil || !strings.Contains(err.Error(), "no stable release") {
+		t.Fatalf("error %v", err)
+	}
+}
+
+func TestEdgeVersionMustIdentifyTheCommit(t *testing.T) {
+	for _, name := range []string{"", "Edge: the newest build of main", "edge", "edge-123", "v1.0.0"} {
+		if _, err := (githubRelease{Tag: edgeTag, Name: name}).version(); err == nil {
+			t.Fatalf("accepted invalid edge version %q", name)
+		}
 	}
 }
 
@@ -130,8 +175,36 @@ func TestUpgradeCheckOnlyReports(t *testing.T) {
 	var code int
 	var err error
 	out, _ := captureOutput(t, func() { code, err = upgrade(ctl, "", true) })
-	if code != 0 || err != nil || launched || out != "Installed: none; this program: 0.9.0; newest release: 0.10.0\n" {
+	if code != 0 || err != nil || launched || out != "Installed: none; this program: 0.9.0; selected release: 0.10.0\n" {
 		t.Fatalf("%d %v %q", code, err, out)
+	}
+}
+
+func TestCurrentEdgeBuildDoesNotDownloadOrInstallAgain(t *testing.T) {
+	releaseServer(t, map[string]string{"tags/edge": edgeTag})
+	saved, savedVersion := launch, Version
+	t.Cleanup(func() { launch, Version = saved, savedVersion })
+	launch = func(...string) int { t.Fatal("launched unexpectedly"); return 1 }
+	Version = testEdgeVersion
+	ctl := guideTest(t, nil, nil)
+	must(t, os.MkdirAll(filepath.Join(ctl.Root, "app"), 0o755))
+	must(t, os.WriteFile(filepath.Join(ctl.Root, "app", "version.txt"), []byte(testEdgeVersion), 0o644))
+	out, _ := captureOutput(t, func() {
+		if code, err := upgrade(ctl, "", false); code != 0 || err != nil {
+			t.Fatalf("%d %v", code, err)
+		}
+	})
+	if !strings.Contains(out, "is installed") {
+		t.Fatalf("output %q", out)
+	}
+	Version = olderEdgeVersion
+	out, _ = captureOutput(t, func() {
+		if code, err := upgrade(ctl, "", true); code != 0 || err != nil {
+			t.Fatalf("%d %v", code, err)
+		}
+	})
+	if !strings.Contains(out, "selected release: "+testEdgeVersion) || strings.Contains(out, "up to date") {
+		t.Fatalf("output %q", out)
 	}
 }
 

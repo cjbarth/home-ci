@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -29,14 +30,14 @@ func TestMenuHierarchyAndSingleKeyBack(t *testing.T) {
 	serviceState = func() string { return "Not installed" }
 	t.Cleanup(func() { serviceState = saved })
 	// h at the root stays there; both h and 0 go back in submenus.
-	m, out := keyMenu(t, ctl, "h1h203h4hq")
+	m, out := keyMenu(t, ctl, "h1h203h4h5hq")
 	if err := m.loop(); !errors.Is(err, errEndOfInput) {
 		t.Fatalf("menu error: %v", err)
 	}
 	for _, want := range []string{
 		"1. Manage images", "2. Manage controller", "3. Configuration",
 		"4. Status and logs", "5. Update home-ci", "0. Exit (q)",
-		"1. Install and start controller", "2. App deployments", "2. View logs",
+		"1. Install and start controller", "2. App deployments", "2. View logs", "Update channel:",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q:\n%s", want, out.String())
@@ -44,6 +45,45 @@ func TestMenuHierarchyAndSingleKeyBack(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "11. Set up") || strings.Contains(out.String(), "View storage requirements") {
 		t.Fatalf("old menu entries: %s", out.String())
+	}
+}
+
+func TestUpdateMenuSwitchesChannelsAndReopens(t *testing.T) {
+	releaseServer(t, map[string]string{"latest": "v1.0.0", "tags/edge": edgeTag})
+	saved, savedVersion := launch, Version
+	t.Cleanup(func() { launch, Version = saved, savedVersion })
+	for _, tc := range []struct{ current, choice, channel, target string }{
+		{"1.0.0", "2", edgeTag, testEdgeVersion},
+		{testEdgeVersion, "2", stableChannel, "1.0.0"},
+		{olderEdgeVersion, "1", edgeTag, testEdgeVersion},
+	} {
+		Version = tc.current
+		var commands []string
+		launch = func(args ...string) int { commands = append(commands, strings.Join(args, " ")); return 0 }
+		m, out := keyMenu(t, guideTest(t, nil, nil), tc.choice+"y")
+		if err := m.updates(); !errors.Is(err, errMenuUpdated) {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		if len(commands) != 1 || commands[0] != "upgrade --to "+tc.channel || !strings.Contains(out.String(), tc.target) {
+			t.Fatalf("%+v: commands %v; output %s", tc, commands, out.String())
+		}
+	}
+}
+
+func TestUpdateMenuCurrentEdgeAndMissingStableAreNotInstalled(t *testing.T) {
+	releaseServer(t, map[string]string{"tags/edge": edgeTag})
+	saved, savedVersion := launch, Version
+	t.Cleanup(func() { launch, Version = saved, savedVersion })
+	launch = func(...string) int { t.Fatal("launched unexpectedly"); return 1 }
+	Version = testEdgeVersion
+	ctl := guideTest(t, nil, nil)
+	must(t, os.MkdirAll(filepath.Join(ctl.Root, "app"), 0o755))
+	must(t, os.WriteFile(filepath.Join(ctl.Root, "app", "version.txt"), []byte(testEdgeVersion), 0o644))
+	m, out := keyMenu(t, ctl, "1 2 0")
+	must(t, m.updates())
+	if !strings.Contains(out.String(), "home-ci is up to date") || !strings.Contains(out.String(), "no stable release yet") ||
+		strings.Contains(out.String(), "Install this version?") {
+		t.Fatal(out.String())
 	}
 }
 

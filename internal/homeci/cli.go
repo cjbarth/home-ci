@@ -126,8 +126,8 @@ var commands = []commandSpec{
 	{"configure-ios", "set up or remove automatic iOS deployment on a Mac", "", nil},
 	{"upgrade", "download a release of home-ci and install it", "",
 		func(f *flag.FlagSet, o *options) {
-			f.StringVar(&o.to, "to", "", "a release tag, vX.Y.Z, or edge for the newest build of main; default: the newest release")
-			f.BoolVar(&o.check, "check", false, "only show the installed and the newest release")
+			f.StringVar(&o.to, "to", "", "stable, edge or a release tag vX.Y.Z; default: the newest release of this program's channel")
+			f.BoolVar(&o.check, "check", false, "only show the installed and selected release")
 		}},
 	{"uninstall", "remove the boot service, the images and the downloads; keep the settings", "",
 		func(f *flag.FlagSet, o *options) { f.BoolVar(&o.yes, "yes", false, "do not ask first") }},
