@@ -59,19 +59,30 @@ func fakeMise(here string, args []string) int {
 		show(object{"PATH": "/x", "HELLO": "from mise", "HOME": os.Getenv("HOME")})
 	case is("env", "--paths"):
 		fmt.Println("/tools/jq\n/tools/rg")
+	case is("lock"):
+		os.WriteFile(filepath.Join(here, "..", "workspace", "mise.lock"), []byte(multiRustLock), 0o644)
 	case is("ls"):
 		// In mise's order, which a Go map would sort.
 		active := func(version string) string {
 			return `[{"version": "` + version + `", "installed": true, "active": true}]`
 		}
+		rust := active("1.100.1")
+		if os.Getenv("INPUT_TEST_MULTIPLE") == "true" {
+			rust = `[{"version":"stable","active":true,"installed":true},{"version":"1.100.1","active":true,"installed":true}]`
+		}
 		fmt.Println(`{"jq": ` + active("1.7.1") + `, "github:BurntSushi/ripgrep": ` + active("14.1.1") +
-			`, "rust": ` + active("1.100.1") + `}`)
+			`, "rust": ` + rust + `}`)
 	case is("tool", "jq"):
 		fmt.Fprintln(os.Stderr, "mise ERROR jq is not known")
 		return 1
 	case is("tool"):
 		options := object{"os": nil, "depends": nil, "install_env": object{}, "lazy": nil, "lazy_bins": []any{},
 			"auto_update": nil}
+		if args[1] == "rust" && os.Getenv("INPUT_TEST_MULTIPLE") == "true" {
+			options["targets"] = []string{"aarch64-linux-android", "x86_64-linux-android"}
+			options["profile"] = "minimal"
+			options["postinstall"] = "do-not-replay"
+		}
 		if args[1] == "github:BurntSushi/ripgrep" {
 			options["bin_path"], options["os"] = ".", "linux"
 		}
@@ -88,6 +99,7 @@ func pkg(name, state, version string) object {
 type actionRun struct {
 	calls, lines, paths []string
 	env                 string
+	lockExists          bool
 }
 
 func runAction(t *testing.T, packages object, lockfile *string, inputs map[string]string) actionRun {
@@ -105,6 +117,7 @@ func runAction(t *testing.T, packages object, lockfile *string, inputs map[strin
 	must(t, os.WriteFile(filepath.Join(bin, "state.json"), state, 0o644))
 	workspace := filepath.Join(folder, "workspace")
 	must(t, os.MkdirAll(workspace, 0o755))
+	must(t, os.WriteFile(filepath.Join(workspace, "mise.toml"), nil, 0o644))
 	if lockfile != nil {
 		must(t, os.WriteFile(filepath.Join(workspace, "mise.lock"), []byte(*lockfile), 0o644))
 	}
@@ -131,6 +144,8 @@ func runAction(t *testing.T, packages object, lockfile *string, inputs map[strin
 	run.env = string(env)
 	paths, _ := os.ReadFile(pathFile)
 	run.paths = split(string(paths))
+	_, err = os.Stat(filepath.Join(workspace, "mise.lock"))
+	run.lockExists = err == nil
 	return run
 }
 
@@ -232,5 +247,37 @@ func TestInputsTurnOffPackagesAndTheLockfile(t *testing.T) {
 		&empty, map[string]string{"packages": "false", "locked": "false"})
 	if startsWith(run.calls, "bootstrap") || !slices.Contains(run.calls, "install") || startsWith(run.lines, "HOMECI package") {
 		t.Fatalf("%q %q", run.calls, run.lines)
+	}
+}
+
+const multiRustLock = `lockfile_version = 5
+[[tools.rust]]
+version = "stable"
+backend = "core:rust"
+[tools.rust.options]
+profile = "minimal"
+targets = "aarch64-linux-android,x86_64-linux-android"
+[[tools.rust]]
+version = "1.100.1"
+backend = "core:rust"
+[tools.rust.options]
+components = "clippy,rustfmt"
+profile = "minimal"
+`
+
+func TestMultipleVersionsUseTheirOwnOptions(t *testing.T) {
+	lock := multiRustLock
+	for _, existing := range []*string{nil, &lock} {
+		run := runAction(t, object{}, existing, map[string]string{"test_multiple": "true"})
+		if !slices.Contains(run.lines, `HOMECI tool rust[targets="aarch64-linux-android,x86_64-linux-android",profile="minimal"]@stable`) &&
+			!slices.Contains(run.lines, `HOMECI tool rust[profile="minimal",targets="aarch64-linux-android,x86_64-linux-android"]@stable`) {
+			t.Fatalf("lines %q", run.lines)
+		}
+		if !slices.Contains(run.lines, `HOMECI tool rust[components="clippy,rustfmt",profile="minimal"]@1.100.1`) {
+			t.Fatalf("lines %q", run.lines)
+		}
+		if run.lockExists != (existing != nil) || startsWith(run.calls, "lock --platform") != (existing == nil) {
+			t.Fatalf("lock existence %v; calls %v", run.lockExists, run.calls)
+		}
 	}
 }

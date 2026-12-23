@@ -76,7 +76,12 @@ The setup action writes a line in the job's log for each tool and package:
   writes this line itself.
 
 After the job, home-ci reads these lines and records them in `tools.json`.
-The next rebuild installs them in the image. If an entry does not install,
+The next rebuild installs them in the image. Each tool can have multiple
+versions. Home-ci combines Rust targets and components for each version.
+The setup action uses mise lock data for per-version options. If necessary,
+it makes a temporary lockfile for tools with multiple versions.
+
+If an entry does not install,
 the build continues, and jobs install it. `status` shows how many entries
 each image has. Press **4** (Status and logs), then **3** (Image tools and
 packages). Select an image to see the exact tools, versions and packages

@@ -425,7 +425,8 @@ func expandUser(path string) string {
 
 // Tools is, for each image, the tools and packages that its jobs used since
 // it was published. The key of a tool is the tool and its version, because
-// mise installs a version once: the options are those that the last job gave.
+// mise installs a version once: Rust targets and components are combined;
+// other tool options are those that the last job gave.
 // The key of a package has no version, because a machine holds one version of
 // it: the pin is the one that the last job gave.
 func (c *Controller) Tools() (map[string]map[string]toolEntry, error) {
@@ -453,6 +454,60 @@ func (c *Controller) RecordedTools(baseID string) ([]string, error) {
 	return result, nil
 }
 
+// Rustup can install several targets and components into one toolchain.
+// Collect the union for each version, instead of losing those from earlier jobs.
+var rustRecord = regexp.MustCompile(`^rust(?:\[([^]]+)\])?@([A-Za-z0-9._-]+)$`)
+var rustOption = regexp.MustCompile(`^(profile|components|targets)="([A-Za-z0-9_.,-]+)"(?:,|$)`)
+
+func rustOptions(entry string) (string, map[string]string, bool) {
+	match := rustRecord.FindStringSubmatch(entry)
+	if match == nil {
+		return "", nil, false
+	}
+	opts := map[string]string{}
+	for rest := match[1]; rest != ""; {
+		pair := rustOption.FindStringSubmatch(rest)
+		if pair == nil {
+			return "", nil, false
+		}
+		opts[pair[1]] = pair[2]
+		rest = rest[len(pair[0]):]
+	}
+	return match[2], opts, true
+}
+
+func mergeRust(previous, current string) string {
+	version, opts, ok := rustOptions(current)
+	if !ok {
+		return current
+	}
+	_, old, _ := rustOptions(previous)
+	for _, key := range []string{"components", "targets"} {
+		items := map[string]bool{}
+		for _, v := range strings.Split(old[key]+","+opts[key], ",") {
+			if v != "" {
+				items[v] = true
+			}
+		}
+		if len(items) > 0 {
+			opts[key] = strings.Join(sortedKeys(items), ",")
+		}
+	}
+	// A more complete profile also satisfies a smaller one.
+	profiles := map[string]int{"minimal": 1, "default": 2, "complete": 3}
+	if profiles[old["profile"]] > profiles[opts["profile"]] {
+		opts["profile"] = old["profile"]
+	}
+	var pairs []string
+	for _, key := range sortedKeys(opts) {
+		pairs = append(pairs, fmt.Sprintf(`%s="%s"`, key, opts[key]))
+	}
+	if len(pairs) == 0 {
+		return "rust@" + version
+	}
+	return "rust[" + strings.Join(pairs, ",") + "]@" + version
+}
+
 func (c *Controller) recordTools(journal activeJob) {
 	if journal.StartedAt == 0 {
 		return
@@ -473,7 +528,16 @@ func (c *Controller) recordTools(journal activeJob) {
 		tools[journal.Base] = seen
 	}
 	for _, match := range toolLine.FindAllStringSubmatch(text, -1) {
-		seen[toolOptions.ReplaceAllString(match[1], "")] = toolEntry{match[1], c.Clock()}
+		install := match[1]
+		key := toolOptions.ReplaceAllString(install, "")
+		if strings.HasPrefix(key, "rust@") {
+			// Only supported Rust tool options can enter a base.
+			if _, _, ok := rustOptions(install); !ok {
+				continue
+			}
+			install = mergeRust(seen[key].Install, install)
+		}
+		seen[key] = toolEntry{install, c.Clock()}
 	}
 	for _, match := range packageLine.FindAllStringSubmatch(text, -1) {
 		name := strings.SplitN(match[1], "=", 2)[0]

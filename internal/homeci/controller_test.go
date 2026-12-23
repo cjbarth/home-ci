@@ -708,15 +708,17 @@ func TestJobPackagesAreRecordedWithTheLastPin(t *testing.T) {
 	}
 }
 
-func TestRecordKeepsEveryVersionAndTheLastOptionsOfEach(t *testing.T) {
+func TestRecordKeepsEveryVersionAndCombinesRustOptions(t *testing.T) {
 	c := newControllerTest(t)
 	gh := &fakeGitHub{}
 	ctl := c.make(newFakeBackend(2), gh)
-	for _, tool := range []string{`rust[targets="a"]@1.100.0`, `rust[targets="a"]@1.100.1`, `rust[targets="a,b"]@1.100.1`} {
+	for _, tool := range []string{`rust[targets="a"]@1.100.0`, `rust[profile="default",targets="a",components="clippy"]@1.100.1`,
+		`rust[profile="minimal",targets="b",components="rustfmt"]@1.100.1`, "rust@1.100.1",
+		"node@22.1.0", "node@24.1.0", `rust[postinstall="bad"]@1.100.1`} {
 		gh.log = jobLog(tool)
 		must(t, ctl.RunJob(repo, "linux-x64"))
 	}
-	want := []string{`rust[targets="a"]@1.100.0`, `rust[targets="a,b"]@1.100.1`}
+	want := []string{"node@22.1.0", "node@24.1.0", `rust[targets="a"]@1.100.0`, `rust[components="clippy,rustfmt",profile="default",targets="a,b"]@1.100.1`}
 	if got := recorded(t, ctl, "ubuntu-x64"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("recorded %v", got)
 	}

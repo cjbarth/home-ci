@@ -10,7 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 // Tool options that choose where and when a tool applies, not how it installs.
-const PLACEMENT_OPTIONS = new Set(["os", "depends", "install_env", "lazy", "lazy_bins", "auto_update"]);
+const PLACEMENT_OPTIONS = new Set(["os", "depends", "install_env", "lazy", "lazy_bins", "auto_update", "postinstall", "preuninstall", "postuninstall"]);
 
 function input(name, fallback) {
   const value = (process.env[`INPUT_${name.toUpperCase()}`] || "").trim();
@@ -106,9 +106,12 @@ function packageEntries(status) {
 
 // The options only make the record exact, so a tool whose options mise does
 // not give is recorded without them.
-function formatOptions(options) {
+function formatOptions(options, tool) {
   const pairs = Object.entries(options)
-    .filter(([name, value]) => !PLACEMENT_OPTIONS.has(name) && ["string", "number", "boolean"].includes(typeof value)
+    .map(([name, value]) => [name, tool === "rust" && ["targets", "components"].includes(name)
+      && Array.isArray(value) && value.every((item) => typeof item === "string") ? value.join(",") : value])
+    .filter(([name, value]) => (tool !== "rust" || ["profile", "components", "targets"].includes(name))
+      && !PLACEMENT_OPTIONS.has(name) && ["string", "number", "boolean"].includes(typeof value)
       && value !== "")
     .map(([name, value]) => `${name}=${JSON.stringify(value)}`);
   return pairs.length ? `[${pairs.join(",")}]` : "";
@@ -116,7 +119,7 @@ function formatOptions(options) {
 
 function toolOptions(mise, tool) {
   try {
-    return formatOptions(JSON.parse(mise(["tool", tool, "--json"])).tool_options || {});
+    return formatOptions(JSON.parse(mise(["tool", tool, "--json"])).tool_options || {}, tool);
   } catch (error) {
     return "";
   }
@@ -158,7 +161,10 @@ function lockedOptions(file) {
     } else if (table && (match = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(.+)$/))) {
       const parsed = parse(match[2]);
       if (!parsed) continue;
-      if (table === "version" && match[1] === "version") result.set(`${entry.tool}@${parsed.value}`, entry.options);
+      if (table === "version" && match[1] === "version") {
+        const id = `${entry.tool}@${parsed.value}`;
+        result.set(id, result.has(id) ? null : entry.options);
+      }
       if (table === "options") entry.options[match[1]] = parsed.value;
     }
   }
@@ -222,12 +228,35 @@ async function main() {
     console.log(`HOMECI package ${item.manager}:${item.package}${pin}`);
   }
   const tools = JSON.parse(mise(["ls", "--current", "--installed", "--json"]));
-  const lockOptions = lockfile ? lockedOptions(path.join(folder, "mise.lock")) : new Map();
-  for (const [tool, versions] of Object.entries(tools)) {
+  const lockPath = path.join(folder, "mise.lock");
+  let lockOptions = lockedOptions(lockPath);
+  const active = Object.entries(tools).map(([tool, versions]) =>
+    [tool, versions.filter((version) => version.active && version.installed)]);
+  // mise tool only returns the first active version's options. Obtain per-version
+  // options from mise itself, without changing the project's version requests.
+  const multiple = active.filter(([, versions]) => versions.length > 1).map(([tool]) => tool);
+  if (multiple.length && !fs.existsSync(lockPath)) {
+    const platform = { linux: "linux", darwin: "macos", win32: "windows" }[process.platform];
+    try {
+      // Only lock the requested tools, for this platform. Never replace a
+      // project's lockfile, and do not leave a new lockfile in the checkout.
+      if (platform && fs.existsSync(path.join(folder, "mise.toml"))) {
+        show(["lock", "--platform", `${platform}-${process.arch}`, ...multiple]);
+        lockOptions = lockedOptions(lockPath);
+      }
+    } catch (error) {
+      console.log("::warning::Could not obtain per-version tool options from mise.");
+    } finally {
+      if (fs.existsSync(lockPath)) fs.rmSync(lockPath);
+    }
+  }
+  for (const [tool, versions] of active) {
     const configured = toolOptions(mise, tool);
-    for (const version of versions) {
-      if (!version.active || !version.installed) continue;
-      const extra = configured || formatOptions(lockOptions.get(`${tool}@${version.version}`) || {});
+    for (const [index, version] of versions.entries()) {
+      const locked = formatOptions(lockOptions.get(`${tool}@${version.version}`) || {}, tool);
+      // With one version, the active config overrides old lockfile options.
+      // With several, never copy the first version's options to the others.
+      const extra = index === 0 ? configured || locked : locked;
       console.log(`HOMECI tool ${tool}${extra}@${version.version}`);
     }
   }
