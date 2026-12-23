@@ -200,8 +200,10 @@ func TestQueuedJobsOfEveryRepositoryOldestFirst(t *testing.T) {
 		"GET /installation/repositories?per_page=100&page=1": listing,
 		"GET " + runsPath("octo/app", "queued"):              route(answer{200, object{"workflow_runs": array{workflowRunObject(1, "octo/app", "")}}, nil}),
 		"GET " + runsPath("octo/app", "in_progress"):         route(answer{200, object{"workflow_runs": array{workflowRunObject(2, "octo/app", "")}}, nil}),
+		"GET " + runsPath("octo/app", "pending"):             route(answer{200, object{"workflow_runs": array{}}, nil}),
 		"GET " + runsPath("team/web", "queued"):              route(answer{200, object{"workflow_runs": array{workflowRunObject(3, "team/web", "someone/web")}}, nil}),
 		"GET " + runsPath("team/web", "in_progress"):         route(answer{200, object{"workflow_runs": array{}}, nil}),
+		"GET " + runsPath("team/web", "pending"):             route(answer{200, object{"workflow_runs": array{}}, nil}),
 		"GET " + jobsPath("octo/app", 1, "latest"): route(answer{200, object{"jobs": array{
 			object{"status": "queued", "labels": array{"ubuntu-latest"}, "created_at": "2026-12-20T10:00:01Z"},
 			object{"status": "queued", "labels": array{"home-ci-macos-arm64"}, "created_at": "2026-12-20T10:00:03Z"}}}, nil}),
@@ -221,6 +223,30 @@ func TestQueuedJobsOfEveryRepositoryOldestFirst(t *testing.T) {
 	}
 }
 
+func TestPendingRunWithQueuedJobsCanGetARunner(t *testing.T) {
+	g, _ := newTestGitHub(t, baseRoutes(map[string]func(map[string]string) answer{
+		"GET " + runsPath("octo/app", "queued"):      route(answer{200, object{"workflow_runs": array{}}, nil}),
+		"GET " + runsPath("octo/app", "in_progress"): route(answer{200, object{"workflow_runs": array{}}, nil}),
+		"GET " + runsPath("octo/app", "pending"):     route(answer{200, object{"workflow_runs": array{workflowRunObject(1, "octo/app", ""), workflowRunObject(2, "octo/app", "someone/app")}}, nil}),
+		"GET " + jobsPath("octo/app", 1, "latest"): route(answer{200, object{"jobs": array{
+			object{"status": "queued", "labels": array{"home-ci-ubuntu-x64"}, "created_at": "2026-12-20T10:00:01Z"},
+			object{"status": "queued", "labels": array{"home-ci-macos-arm64"}, "created_at": "2026-12-20T10:00:02Z"},
+			object{"status": "waiting", "labels": array{"home-ci-ubuntu-x64"}},
+			object{"status": "pending", "labels": array{"home-ci-ubuntu-x64"}},
+			object{"status": "completed", "labels": array{"home-ci-ubuntu-x64"}}}}, nil}),
+		"GET " + jobsPath("octo/app", 2, "latest"): route(answer{200, object{"jobs": array{
+			object{"status": "queued", "labels": array{"home-ci-ubuntu-x64"}, "created_at": "2026-12-20T10:00:03Z"}}}, nil}),
+	}), nil, nil)
+	jobs, err := g.QueuedIn("octo/app", map[string]bool{"home-ci-ubuntu-x64": true, "home-ci-macos-arm64": true})
+	must(t, err)
+	want := []Job{{"octo/app", "home-ci-ubuntu-x64", "2026-12-20T10:00:01Z", false},
+		{"octo/app", "home-ci-macos-arm64", "2026-12-20T10:00:02Z", false},
+		{"octo/app", "home-ci-ubuntu-x64", "2026-12-20T10:00:03Z", true}}
+	if !reflect.DeepEqual(jobs, want) {
+		t.Fatalf("jobs %v", jobs)
+	}
+}
+
 func TestAFailingRepositoryDoesNotHideTheOthers(t *testing.T) {
 	logged := captureLog(t)
 	g, _ := newTestGitHub(t, baseRoutes(map[string]func(map[string]string) answer{
@@ -228,6 +254,7 @@ func TestAFailingRepositoryDoesNotHideTheOthers(t *testing.T) {
 			object{"full_name": "octo/gone", "private": true}, object{"full_name": "octo/app", "private": true}}}, nil}),
 		"GET " + runsPath("octo/app", "queued"):      route(answer{200, object{"workflow_runs": array{workflowRunObject(1, "octo/app", "")}}, nil}),
 		"GET " + runsPath("octo/app", "in_progress"): route(answer{200, object{"workflow_runs": array{}}, nil}),
+		"GET " + runsPath("octo/app", "pending"):     route(answer{200, object{"workflow_runs": array{}}, nil}),
 		"GET " + jobsPath("octo/app", 1, "latest"): route(answer{200, object{"jobs": array{
 			object{"status": "queued", "labels": array{"ci"}, "created_at": "2026-12-20T10:00:00Z"}}}, nil}),
 	}), nil, nil)
@@ -247,6 +274,7 @@ func TestAnUnchangedAnswerComesFromTheCache(t *testing.T) {
 			return answer{200, object{"workflow_runs": array{}}, map[string]string{"etag": `W/"1"`}}
 		},
 		"GET " + runsPath("octo/app", "in_progress"): route(answer{200, object{"workflow_runs": array{}}, nil}),
+		"GET " + runsPath("octo/app", "pending"):     route(answer{200, object{"workflow_runs": array{}}, nil}),
 	}), nil, nil)
 	for range 2 {
 		if jobs, err := g.QueuedIn("octo/app", map[string]bool{"ci": true}); err != nil || len(jobs) != 0 {

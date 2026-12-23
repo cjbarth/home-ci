@@ -179,14 +179,58 @@ func launchdPlistXML(program, app, root, userName, home string) []byte {
 // that asks.
 var sudoNote sync.Once
 
-func sudo(args ...string) (string, error) {
-	if exec.Command("sudo", "-n", "true").Run() != nil {
-		sudoNote.Do(func() {
-			fmt.Println(wrap("home-ci needs administrator rights for this step: type your Mac password at " +
-				"Password:, and press Return. The password does not show."))
-		})
+// Authenticate with the actual terminal, not a subprocess that captures
+// output and has no input. Administrative commands must never wait for a
+// password behind a captured output buffer.
+func authorizeSudo() error {
+	check := exec.Command("sudo", "-n", "-v")
+	check.Stdin = os.Stdin
+	if check.Run() == nil {
+		return nil
 	}
-	return runTool(10*time.Minute, nil, nil, "sudo", args...)
+	if !interactive() {
+		return fmt.Errorf("administrator authorization is required; run sudo -v in a Mac terminal and try again")
+	}
+	sudoNote.Do(func() {
+		fmt.Println(wrap("home-ci needs administrator rights: type your Mac password at Password:, " +
+			"and press Return. The password does not show."))
+	})
+	return run("sudo", "-v")
+}
+
+func sudo(args ...string) (string, error) {
+	if err := authorizeSudo(); err != nil {
+		return "", err
+	}
+	return runTool(10*time.Minute, nil, os.Stdin, "sudo", append([]string{"-n"}, args...)...)
+}
+
+// Keep the authorization for this controller-only operation, even if its
+// current job takes longer than sudo's credential cache. Do not keep it
+// alive once the operation ends.
+func authorizeController() (func(), error) {
+	if runtime.GOOS != "darwin" {
+		return func() {}, nil
+	}
+	if err := authorizeSudo(); err != nil {
+		return nil, err
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				// Noninteractive; a revoked authorization is not recreated.
+				_, _ = runTool(10*time.Second, nil, os.Stdin, "sudo", "-n", "-v")
+			}
+		}
+	}()
+	return func() { close(stop); <-done }, nil
 }
 
 // Start can repair the boot service without rebuilding the existing images.

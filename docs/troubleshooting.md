@@ -12,6 +12,8 @@ The logs are in `C:\ProgramData\HomeCI\logs` or `~/.home-ci/logs`:
 - One file for each VM, with the VM's output.
 
 Press **4** (Status and logs), then **2** (View logs) to read them.
+Press a number to select a log. Press **j** or **k** to change the page.
+Press **0** or **h** to go back.
 
 ## A job stays queued
 

@@ -477,3 +477,99 @@ func TestTheMenuOffersTheNewestKeyInDownloads(t *testing.T) {
 		t.Fatalf("launched %q\n%s", launched, out.String())
 	}
 }
+
+func TestExistingImagesNeedOnlyControllerInstallation(t *testing.T) {
+	ctl := guideTest(t, map[string]Record{"ubuntu-x64": {"name": "existing"}}, nil)
+	backend := newFakeBackend(1)
+	ctl.Backends[Bases["ubuntu-x64"].Backend] = backend
+	backend.bases["existing"] = true
+	ready, err := existingInstallImages(ctl, []string{"ubuntu-x64"})
+	must(t, err)
+	if ready {
+		t.Fatal("no GitHub App")
+	}
+	ctl.GitHub = &fakeGitHub{}
+	for _, tc := range []struct {
+		images []string
+		ready  bool
+	}{
+		{[]string{"ubuntu-x64"}, true},
+		{[]string{"ubuntu-x64", "windows-x64"}, false},
+		{[]string{"unknown"}, false},
+		{nil, false},
+	} {
+		ready, err := existingInstallImages(ctl, tc.images)
+		must(t, err)
+		if ready != tc.ready {
+			t.Fatalf("%v: ready %v; want %v", tc.images, ready, tc.ready)
+		}
+	}
+	delete(backend.bases, "existing")
+	ready, err = existingInstallImages(ctl, []string{"ubuntu-x64"})
+	must(t, err)
+	if ready {
+		t.Fatal("a missing image with a stale record was not detected")
+	}
+}
+
+func TestControllerUpdateAuthorizesBeforeDraining(t *testing.T) {
+	ctl := guideTest(t, nil, nil)
+	held, err := ctl.lock.acquire(false)
+	must(t, err)
+	if !held {
+		t.Fatal("could not lock the controller")
+	}
+	defer ctl.lock.release()
+	denied := errors.New("authorization denied")
+	err = reinstallController(ctl, func() (func(), error) {
+		if exists(ctl.DrainFile) {
+			t.Fatal("controller drain started before authorization")
+		}
+		return nil, denied
+	}, func(string) error {
+		t.Fatal("installed after authorization failure")
+		return nil
+	}, func() error {
+		t.Fatal("restarted after authorization failure")
+		return nil
+	})
+	if !errors.Is(err, denied) || exists(ctl.DrainFile) {
+		t.Fatalf("error %v; drain exists %v", err, exists(ctl.DrainFile))
+	}
+}
+
+func TestControllerUpdateRestartsAfterInstallFailure(t *testing.T) {
+	ctl := guideTest(t, nil, nil)
+	installErr, startErr := errors.New("installation failed"), errors.New("start failed")
+	for _, tc := range []struct {
+		install, start error
+	}{
+		{},
+		{installErr, nil},
+		{installErr, startErr},
+		{nil, startErr},
+	} {
+		var calls []string
+		err := reinstallController(ctl, func() (func(), error) {
+			calls = append(calls, "authorize")
+			return func() { calls = append(calls, "release authorization") }, nil
+		}, func(root string) error {
+			calls = append(calls, "install")
+			if root != ctl.Root || exists(ctl.DrainFile) {
+				t.Fatal("wrong root or drain still set")
+			}
+			return tc.install
+		}, func() error {
+			calls = append(calls, "start")
+			return tc.start
+		})
+		if strings.Join(calls, ",") != "authorize,install,start,release authorization" {
+			t.Fatalf("calls %v", calls)
+		}
+		if (err == nil) != (tc.install == nil && tc.start == nil) ||
+			(tc.install != nil && !errors.Is(err, tc.install)) ||
+			(tc.start != nil && !errors.Is(err, tc.start)) {
+			t.Fatalf("errors %v, %v: got %v", tc.install, tc.start, err)
+		}
+	}
+}

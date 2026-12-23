@@ -469,6 +469,62 @@ func withControllerLock(ctl *Controller, work func() error) error {
 	return work()
 }
 
+// existingInstallImages checks the images themselves, not just their records.
+func existingInstallImages(ctl *Controller, requested []string) (bool, error) {
+	if ctl.GitHub == nil {
+		return false, nil
+	}
+	if len(requested) == 0 {
+		requested = hostBases()
+	}
+	if len(requested) == 0 {
+		return false, nil
+	}
+	bases, err := ctl.BaseRecords()
+	if err != nil {
+		return false, err
+	}
+	for _, id := range requested {
+		if !slices.Contains(hostBases(), id) || bases[id] == nil {
+			return false, nil
+		}
+		backend, err := ctl.Backend(id)
+		if err != nil {
+			return false, nil
+		}
+		if ok, err := backend.BaseOK(bases[id]); err != nil || !ok {
+			// The normal install prepares the host tools and repairs a
+			// missing base.
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// Authorization must succeed before a running controller is stopped.
+// If service installation fails, try to start the existing service.
+func reinstallController(ctl *Controller, authorize func() (func(), error), install func(string) error, start func() error) error {
+	done, err := authorize()
+	if err != nil {
+		return err
+	}
+	defer done()
+	fmt.Println("Updating only the controller. Existing images stay in place.")
+	if err := withControllerLock(ctl, func() error { return nil }); err != nil {
+		return err
+	}
+	if err := install(ctl.Root); err != nil {
+		if startErr := start(); startErr != nil {
+			return errors.Join(err, fmt.Errorf("the controller could not restart: %w; run %s", startErr, command("start")))
+		}
+		return fmt.Errorf("controller installation failed, but the controller restarted: %w", err)
+	}
+	if err := start(); err != nil {
+		return fmt.Errorf("the controller could not start: %w; run %s", err, command("start"))
+	}
+	return nil
+}
+
 func build(ctl *Controller, bases []string, refresh bool) ([]string, error) {
 	var failed []string
 	err := withControllerLock(ctl, func() error {
@@ -987,6 +1043,26 @@ func runCommand(o *options) (int, error) {
 			return 0, nil
 		}
 		return 0, err
+	}
+	// Upgrades from older programs call install with the existing image
+	// names. With all requested images present, only the controller needs
+	// installation; do not update the hypervisors or rebuild anything.
+	if o.action == "install" {
+		ready, err := existingInstallImages(ctl, o.bases)
+		if err != nil {
+			return 1, err
+		}
+		if ready {
+			if err := secureRoot(root); err != nil {
+				return 1, err
+			}
+			if err := reinstallController(ctl, authorizeController, installService, startService); err != nil {
+				return 1, err
+			}
+			fmt.Println("\n" + items(false, "The controller runs at boot and is running now."))
+			fmt.Println("\n" + nextText(nextSteps(ctl, settings, serviceState())))
+			return 0, nil
+		}
 	}
 	// These build images or check their sources, with the host's tools.
 	switch o.action {

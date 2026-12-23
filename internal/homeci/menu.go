@@ -80,22 +80,59 @@ func (m *menu) confirmBuild(action string, bases []string) error {
 	return err
 }
 
+// chooseOne pages through longer lists so each choice takes one key.
+func (m *menu) chooseOne(items []string) ([]string, error) {
+	const pageSize = 9
+	for start := 0; ; {
+		end := min(start+pageSize, len(items))
+		if len(items) > pageSize {
+			fmt.Fprintf(m.out, "\nPage %d of %d\n\n", start/pageSize+1, (len(items)+pageSize-1)/pageSize)
+		}
+		for i, item := range items[start:end] {
+			fmt.Fprintf(m.out, "%d. %s\n", i+1, item)
+		}
+		if end < len(items) {
+			fmt.Fprintln(m.out, "j. Next page")
+		}
+		if start > 0 {
+			fmt.Fprintln(m.out, "k. Previous page")
+		}
+		fmt.Fprintln(m.out, "0. Back (h)")
+		choice, err := m.selectKey()
+		if err != nil {
+			return nil, err
+		}
+		switch strings.ToLower(choice) {
+		case "0", "h":
+			return nil, nil
+		case "j":
+			if end < len(items) {
+				start = end
+				continue
+			}
+		case "k":
+			if start > 0 {
+				start -= pageSize
+				continue
+			}
+		default:
+			if n, err := strconv.Atoi(choice); err == nil && n >= 1 && n <= end-start {
+				return []string{items[start+n-1]}, nil
+			}
+		}
+		fmt.Fprintln(m.out, "Invalid selection.")
+	}
+}
+
 // choose lists items by number and returns the chosen ones.
 func (m *menu) choose(items []string, multiple bool) ([]string, error) {
+	if !multiple {
+		return m.chooseOne(items)
+	}
 	for i, item := range items {
 		fmt.Fprintf(m.out, "%d. %s\n", i+1, item)
 	}
-	prompt := "Number or Enter to cancel: "
-	if multiple {
-		prompt = "Numbers (space separated), all, or 0/h/Enter to cancel: "
-	}
-	var choice string
-	var err error
-	if !multiple && len(items) <= 9 {
-		choice, err = m.keyChoice("Number or 0/h to cancel: ")
-	} else {
-		choice, err = m.input(prompt)
-	}
+	choice, err := m.input("Numbers (space separated), all, or 0/h/Enter to cancel: ")
 	choice = strings.ToLower(choice)
 	if err != nil || choice == "" {
 		return nil, err
@@ -106,17 +143,12 @@ func (m *menu) choose(items []string, multiple bool) ([]string, error) {
 	if choice == "h" || choice == "0" {
 		return nil, nil
 	}
-	if multiple && choice == "all" {
+	if choice == "all" {
 		return items, nil
-	}
-	fields := strings.Fields(choice)
-	if !multiple && len(fields) != 1 {
-		fmt.Fprintln(m.out, "Invalid selection.")
-		return nil, nil
 	}
 	var chosen []string
 	seen := map[string]bool{}
-	for _, field := range fields {
+	for _, field := range strings.Fields(choice) {
 		n, err := strconv.Atoi(field)
 		if err != nil || n < 1 || n > len(items) {
 			fmt.Fprintln(m.out, "Invalid selection.")

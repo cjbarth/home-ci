@@ -117,6 +117,9 @@ releases. The edge channel has the newest build of `main`, for tests.
 The program's version identifies its channel. You can also use `upgrade`
 to update in the current channel, `upgrade --to stable` or `upgrade --to edge`.
 home-ci checks the download against `SHA256SUMS` before installation.
+With the images in place, the update changes only the controller.
+On Mac, enter your password when home-ci asks, before it stops the controller.
+If the update fails and the controller stops, type `start` to start it again.
 
 ## Remove home-ci
 

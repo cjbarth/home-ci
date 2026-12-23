@@ -166,6 +166,35 @@ func TestControllerMenuUsesCurrentState(t *testing.T) {
 	}
 }
 
+func TestSingleChoiceUsesPagesAndVimKeys(t *testing.T) {
+	choices := make([]string, 20)
+	for i := range choices {
+		choices[i] = fmt.Sprintf("log-%02d", i+1)
+	}
+	for _, tc := range []struct{ keys, want string }{
+		{"1", "log-01"},
+		{"j1", "log-10"},
+		{"jj2", "log-20"},
+		{"jjk9", "log-18"},
+		{"jkh", ""},
+		{"j0", ""},
+	} {
+		m, out := keyMenu(t, nil, tc.keys)
+		chosen, err := m.choose(choices, false)
+		must(t, err)
+		if tc.want == "" && len(chosen) != 0 || tc.want != "" && (len(chosen) != 1 || chosen[0] != tc.want) {
+			t.Fatalf("%q: chose %v, want %q", tc.keys, chosen, tc.want)
+		}
+		if strings.Contains(out.String(), "10. ") || !strings.Contains(out.String(), "Page 1 of 3") {
+			t.Fatal(out.String())
+		}
+	}
+	m, _ := keyMenu(t, nil, "jq")
+	if _, err := m.choose(choices, false); !errors.Is(err, errEndOfInput) {
+		t.Fatalf("quit: %v", err)
+	}
+}
+
 func TestMenuKeysAndTextInputAreSeparate(t *testing.T) {
 	m, _ := keyMenu(t, nil, "2yh")
 	m.in = bufio.NewReader(strings.NewReader("path with spaces\n"))

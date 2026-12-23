@@ -291,3 +291,35 @@ func TestTheDaemonRunsAsTheUserWithASession(t *testing.T) {
 		}
 	}
 }
+
+func TestSudoAuthenticatesSeparatelyFromPrivilegedCommands(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("CALLS", calls)
+	fakeProgram(t, "sudo", `printf '%s\n' "$*" >> "$CALLS"
+case "$*" in
+  "-n -v") exit 0 ;;
+  "-n launchctl kickstart system/org.homeci.controller") exit 0 ;;
+  *) exit 1 ;;
+esac`)
+	_, err := sudo("launchctl", "kickstart", "system/"+launchdLabel)
+	must(t, err)
+	data, err := os.ReadFile(calls)
+	must(t, err)
+	if string(data) != "-n -v\n-n launchctl kickstart system/org.homeci.controller\n" {
+		t.Fatalf("sudo calls: %q", data)
+	}
+}
+
+func TestSudoWithoutTerminalDoesNotWaitForPassword(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "stdin")
+	must(t, err)
+	defer file.Close()
+	saved := os.Stdin
+	os.Stdin = file
+	defer func() { os.Stdin = saved }()
+	fakeProgram(t, "sudo", `exit 1`)
+	if _, err := sudo("launchctl", "kickstart", "system/"+launchdLabel); err == nil ||
+		!strings.Contains(err.Error(), "sudo -v") {
+		t.Fatalf("error %v", err)
+	}
+}

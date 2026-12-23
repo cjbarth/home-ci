@@ -89,9 +89,13 @@ Press **5** (Update home-ci) in the menu to update or switch channels.
 `upgrade` downloads the release's program for the host's system, and checks
 its SHA-256 against the release's `SHA256SUMS`. It replaces the program
 that runs it, then runs the new one's `install`, naming the bases that the
-host has, so it builds no missing base. `install` waits for the current
-job, copies the program to the state folder, and starts the controller
-again. A release that
+host has. If those images are present, `install` updates only the controller.
+It does not run Homebrew or rebuild the images. On Mac, authorize the
+operation before home-ci waits for the current job. It copies the program
+to the state folder and starts the controller again. If installation fails,
+home-ci tries to start the controller. Run `start` if it cannot restart.
+
+A release that
 changes how a base is built makes that base due: it is rebuilt in the next
 maintenance hours (README.md, Automatic base maintenance).
 

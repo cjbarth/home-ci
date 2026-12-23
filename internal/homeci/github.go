@@ -567,7 +567,9 @@ func (g *GitHub) QueuedIn(repo string, known map[string]bool) ([]Job, error) {
 	runsPath := "/repos/" + repo + "/actions/runs"
 	seen := map[int64]bool{}
 	var jobs []Job
-	for _, status := range []string{"queued", "in_progress"} {
+	// GitHub can leave a run pending after a cancelled concurrency group
+	// member exits, even though its jobs are already queued.
+	for _, status := range []string{"queued", "in_progress", "pending"} {
 		raw, err := g.pages(owner, runsPath+"?status="+status+"&", "workflow_runs")
 		if err != nil {
 			return nil, err
