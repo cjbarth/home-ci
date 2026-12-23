@@ -24,7 +24,7 @@ apt-get update
 apt-get -y -o Dpkg::Options::=--force-confold full-upgrade
 # Jobs name what else they need in their mise config (README.md, What a base
 # contains).
-packages=(build-essential pkg-config curl ca-certificates git unzip xz-utils zip file python3 extrepo)
+packages=(build-essential pkg-config curl ca-certificates git unzip xz-utils zip file python3)
 apt-get install -y --no-install-recommends "${packages[@]}"
 
 # Background updates and services would compete with a job or change a clone.
@@ -42,9 +42,19 @@ echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
 chmod 0440 /etc/sudoers.d/runner
 
 status base-step mise
-extrepo enable mise
-apt-get update
-apt-get install -y mise
+# Use the official standalone release, not its independently updated apt
+# repository. Verify the executable against the release checksum.
+releases=https://github.com/jdx/mise/releases
+tmp="$(mktemp -d)"
+curl -fsSL --retry 3 "$releases/latest/download/SHASUMS256.txt" -o "$tmp/sums"
+read -r digest file < <(awk -v arch="$runner_arch" '$2 ~ ("^\\./mise-v[0-9][0-9.]*-linux-" arch "$") {print $1, $2; exit}' "$tmp/sums")
+file="${file#./}"
+tag="${file#mise-}"
+tag="${tag%-linux-$runner_arch}"
+curl -fsSL --retry 3 "$releases/download/$tag/$file" -o "$tmp/$file"
+echo "$digest  $tmp/$file" | sha256sum -c -
+install -m 0755 "$tmp/$file" /usr/local/bin/mise
+rm -rf "$tmp"
 
 status base-step tools
 install -d -o runner -g runner /usr/local/share/mise

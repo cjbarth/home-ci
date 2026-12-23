@@ -8,7 +8,7 @@ An image has only what most builds need:
 - Git and a C and C++ compiler: build-essential on Ubuntu, Xcode on macOS,
   the Visual Studio Build Tools on Windows;
 - the package manager: apt on Ubuntu, Homebrew on macOS, winget on Windows;
-- [mise](https://mise.jdx.dev);
+- [mise](https://mise.jdx.dev) (Ubuntu uses the official standalone release);
 - the tools and packages that its jobs used (Baked tools and packages);
 - the `setup` scripts of the host's settings ([Hosts](hosts.md#settings)).
 
@@ -61,8 +61,12 @@ install Homebrew on Linux, so give a Homebrew entry `os = "macos"`.
 | --- | --- | --- |
 | `working-directory` | `.` | The folder of the mise config. |
 | `packages` | `true` | `false` installs no packages. |
-| `locked` | `auto` | mise's `--locked`. `auto` uses it when `mise.lock` exists. |
+| `locked` | `auto` | mise's `--locked`. `auto` uses it when an active project config has a lockfile. |
 | `mise-version` | `latest` | The mise release, for a machine without mise. |
+
+For job-specific tools, set `MISE_ENV` in the job's `env` section. For
+example, `MISE_ENV: test` selects `mise.test.toml` in addition to `mise.toml`.
+The action reads the active configuration and its lockfiles from mise.
 
 The action also works on GitHub's runners.
 

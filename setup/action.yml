@@ -13,7 +13,7 @@ inputs:
   locked:
     description: >-
       Install tools with mise's --locked: "true", "false", or "auto", which
-      uses it when the folder has a mise.lock.
+      uses it when an active project config has a lockfile.
     default: auto
   mise-version:
     description: >-

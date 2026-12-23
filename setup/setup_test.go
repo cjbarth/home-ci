@@ -59,8 +59,19 @@ func fakeMise(here string, args []string) int {
 		show(object{"PATH": "/x", "HELLO": "from mise", "HOME": os.Getenv("HOME")})
 	case is("env", "--paths"):
 		fmt.Println("/tools/jq\n/tools/rg")
+	case is("config", "ls"):
+		workspace := filepath.Join(here, "..", "workspace")
+		configs := []object{{"path": filepath.Clean(filepath.Join(workspace, "mise.toml")), "tools": []string{"rust"}}}
+		if os.Getenv("MISE_ENV") == "test" {
+			configs = append([]object{{"path": filepath.Clean(filepath.Join(workspace, "mise.test.toml")), "tools": []string{"rust"}}}, configs...)
+		}
+		show(configs)
 	case is("lock"):
-		os.WriteFile(filepath.Join(here, "..", "workspace", "mise.lock"), []byte(multiRustLock), 0o644)
+		name := "mise.lock"
+		if os.Getenv("MISE_ENV") == "test" {
+			name = "mise.test.lock"
+		}
+		os.WriteFile(filepath.Join(here, "..", "workspace", name), []byte(multiRustLock), 0o644)
 	case is("ls"):
 		// In mise's order, which a Go map would sort.
 		active := func(version string) string {
@@ -68,7 +79,11 @@ func fakeMise(here string, args []string) int {
 		}
 		rust := active("1.100.1")
 		if os.Getenv("INPUT_TEST_MULTIPLE") == "true" {
-			rust = `[{"version":"1.100.1","active":true,"installed":true},{"version":"stable","active":true,"installed":true}]`
+			source := filepath.Clean(filepath.Join(here, "..", "workspace", "mise.toml"))
+			if os.Getenv("MISE_ENV") == "test" {
+				source = filepath.Clean(filepath.Join(here, "..", "workspace", "mise.test.toml"))
+			}
+			rust = fmt.Sprintf(`[{"version":"1.100.1","active":true,"installed":true,"source":{"path":%q}},{"version":"stable","active":true,"installed":true,"source":{"path":%q}}]`, source, source)
 		}
 		fmt.Println(`{"jq": ` + active("1.7.1") + `, "github:BurntSushi/ripgrep": ` + active("14.1.1") +
 			`, "rust": ` + rust + `}`)
@@ -122,13 +137,21 @@ func runAction(t *testing.T, packages object, lockfile *string, inputs map[strin
 	workspace := filepath.Join(folder, "workspace")
 	must(t, os.MkdirAll(workspace, 0o755))
 	must(t, os.WriteFile(filepath.Join(workspace, "mise.toml"), nil, 0o644))
+	lockName := "mise.lock"
+	if inputs["test_environment"] == "true" {
+		lockName = "mise.test.lock"
+		must(t, os.WriteFile(filepath.Join(workspace, "mise.test.toml"), nil, 0o644))
+	}
 	if lockfile != nil {
-		must(t, os.WriteFile(filepath.Join(workspace, "mise.lock"), []byte(*lockfile), 0o644))
+		must(t, os.WriteFile(filepath.Join(workspace, lockName), []byte(*lockfile), 0o644))
 	}
 	envFile, pathFile := filepath.Join(folder, "env"), filepath.Join(folder, "path")
 	command := exec.Command("node", "index.js")
 	command.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + folder,
 		"GITHUB_WORKSPACE=" + workspace, "GITHUB_ENV=" + envFile, "GITHUB_PATH=" + pathFile}
+	if inputs["test_environment"] == "true" {
+		command.Env = append(command.Env, "MISE_ENV=test")
+	}
 	for name, value := range inputs {
 		command.Env = append(command.Env, "INPUT_"+strings.ToUpper(name)+"="+value)
 	}
@@ -148,7 +171,7 @@ func runAction(t *testing.T, packages object, lockfile *string, inputs map[strin
 	run.env = string(env)
 	paths, _ := os.ReadFile(pathFile)
 	run.paths = split(string(paths))
-	_, err = os.Stat(filepath.Join(workspace, "mise.lock"))
+	_, err = os.Stat(filepath.Join(workspace, lockName))
 	run.lockExists = err == nil
 	return run
 }
@@ -281,6 +304,20 @@ func TestMultipleVersionsUseTheirOwnOptions(t *testing.T) {
 			t.Fatalf("lines %q", run.lines)
 		}
 		if run.lockExists != (existing != nil) || startsWith(run.calls, "lock --platform") != (existing == nil) {
+			t.Fatalf("lock existence %v; calls %v", run.lockExists, run.calls)
+		}
+	}
+}
+
+func TestEnvironmentLockfile(t *testing.T) {
+	lock := multiRustLock
+	for _, existing := range []*string{nil, &lock} {
+		run := runAction(t, object{}, existing, map[string]string{"test_multiple": "true", "test_environment": "true"})
+		if !slices.Contains(run.lines, `HOMECI tool rust[components="clippy,rustfmt",profile="minimal"]@1.100.1`) {
+			t.Fatalf("lines %q", run.lines)
+		}
+		if run.lockExists != (existing != nil) || startsWith(run.calls, "lock --platform") != (existing == nil) ||
+			slices.Contains(run.calls, "install --locked") != (existing != nil) {
 			t.Fatalf("lock existence %v; calls %v", run.lockExists, run.calls)
 		}
 	}

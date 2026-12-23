@@ -208,7 +208,17 @@ async function main() {
     }
   }
 
-  const lockfile = fs.existsSync(path.join(folder, "mise.lock"));
+  // Let mise select the active configuration, including MISE_ENV overlays.
+  // Each root configuration has its own lockfile.
+  const configs = JSON.parse(mise(["config", "ls", "--json"]))
+    .map((entry) => entry.path)
+    .filter((file) => path.dirname(file) === folder && /^\.?mise(?:\.[^.]+)*\.toml$/.test(path.basename(file)));
+  const lockPath = path.join(folder, "mise.lock");
+  const configLock = (file) => configs.includes(file)
+    ? path.join(folder, path.basename(file).replace(/^\.mise/, "mise").replace(/\.toml$/, ".lock"))
+    : lockPath;
+  const lockPaths = [...new Set([lockPath, ...configs.map(configLock)])];
+  const lockfile = lockPaths.some((file) => fs.existsSync(file));
   const locked = { true: true, false: false }[input("locked", "auto")] ?? lockfile;
   group("Install tools", () => show(["install", ...(locked ? ["--locked"] : [])]));
 
@@ -228,32 +238,33 @@ async function main() {
     console.log(`HOMECI package ${item.manager}:${item.package}${pin}`);
   }
   const tools = JSON.parse(mise(["ls", "--current", "--installed", "--json"]));
-  const lockPath = path.join(folder, "mise.lock");
-  let lockOptions = lockedOptions(lockPath);
+  let lockOptions;
   const active = Object.entries(tools).map(([tool, versions]) =>
     [tool, versions.filter((version) => version.active && version.installed)]);
   // mise tool only returns the first active version's options. Obtain per-version
   // options from mise itself, without changing the project's version requests.
   const multiple = active.filter(([, versions]) => versions.length > 1).map(([tool]) => tool);
-  if (multiple.length && !fs.existsSync(lockPath)) {
+  if (multiple.length && !lockPaths.some((file) => fs.existsSync(file))) {
     const platform = { linux: "linux", darwin: "macos", win32: "windows" }[process.platform];
     try {
       // Only lock the requested tools, for this platform. Never replace a
       // project's lockfile, and do not leave a new lockfile in the checkout.
-      if (platform && fs.existsSync(path.join(folder, "mise.toml"))) {
+      if (platform && configs.length) {
         show(["lock", "--platform", `${platform}-${process.arch}`, ...multiple]);
-        lockOptions = lockedOptions(lockPath);
+        lockOptions = new Map(lockPaths.map((file) => [file, lockedOptions(file)]));
       }
     } catch (error) {
       console.log("::warning::Could not obtain per-version tool options from mise.");
     } finally {
-      if (fs.existsSync(lockPath)) fs.rmSync(lockPath);
+      for (const file of lockPaths) if (fs.existsSync(file)) fs.rmSync(file);
     }
   }
+  lockOptions ??= new Map(lockPaths.map((file) => [file, lockedOptions(file)]));
   for (const [tool, versions] of active) {
     const info = toolInfo(mise, tool);
     for (const version of versions) {
-      const locked = lockOptions.get(`${tool}@${version.version}`) || {};
+      const id = `${tool}@${version.version}`;
+      const locked = lockOptions.get(configLock(version.source?.path))?.get(id) || {};
       // The order of mise ls is not necessarily the config order. Only the
       // version named first by mise tool gets its configured options.
       const configured = info.active_versions?.[0] === version.version ||
