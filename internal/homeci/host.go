@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -124,6 +125,111 @@ func run(name string, args ...string) error {
 		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
 	return nil
+}
+
+// Pin the standalone CLI, not the macOS app whose Keychain needs a GUI
+// login session. The release commit also verifies the source before building it.
+const (
+	xtoolVersion    = "1.26.0"
+	xtoolRevision   = "6aa880a5d767e75980f0cb7e12d02625f45809f5"
+	xtoolRepository = "https://github.com/xtool-org/xtool.git"
+)
+
+var swiftVersionPattern = regexp.MustCompile(`Swift version (\d+)\.(\d+)`)
+
+func swiftCanBuildXTool(output string) bool {
+	parts := swiftVersionPattern.FindStringSubmatch(output)
+	if len(parts) != 3 {
+		return false
+	}
+	major, _ := strconv.Atoi(parts[1])
+	minor, _ := strconv.Atoi(parts[2])
+	return major > 6 || major == 6 && minor >= 2
+}
+
+// xtoolBuild runs the host's compiler. Tests substitute these commands, not
+// the Mac tools or their environment.
+type xtoolBuild struct {
+	read func(env []string, name string, args ...string) (string, error)
+	show func(timeout time.Duration, env []string, name string, args ...string) error
+}
+
+func hostXToolBuild() xtoolBuild {
+	return xtoolBuild{
+		read: func(env []string, name string, args ...string) (string, error) {
+			return runTool(time.Minute, env, nil, name, args...)
+		},
+		show: runShown,
+	}
+}
+
+func (b xtoolBuild) installed(binary string) bool {
+	if !exists(binary) {
+		return false
+	}
+	version, err := b.read(nil, binary, "--version")
+	return err == nil && strings.TrimSpace(version) == "xtool "+xtoolVersion
+}
+
+func (b xtoolBuild) install(root string) error {
+	binary := iosBinary(root)
+	if b.installed(binary) {
+		return nil
+	}
+	if _, err := b.read(nil, "xcode-select", "-p"); err != nil {
+		return errors.New("Apple's command-line tools are missing. Type xcode-select --install, complete the Apple installer, then select iOS setup again")
+	}
+	version, err := b.read(nil, "swift", "--version")
+	if err != nil || !swiftCanBuildXTool(version) {
+		return errors.New("xtool needs Swift 6.2 or later. Update the Mac's Xcode command-line tools in Software Update, then select iOS setup again")
+	}
+	if err := os.MkdirAll(filepath.Dir(binary), 0o700); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(binary), "xtool-build-")
+	if err != nil {
+		return err
+	}
+	defer removeAll(staging)
+	source := filepath.Join(staging, "source")
+	if err := b.show(10*time.Minute, nil, "git", "clone", "--depth", "1", "--branch", xtoolVersion, xtoolRepository, source); err != nil {
+		return err
+	}
+	revision, err := b.read(nil, "git", "-C", source, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(revision) != xtoolRevision {
+		return fmt.Errorf("the xtool %s source revision does not match the pinned revision", xtoolVersion)
+	}
+	// Set the same version as the release. Use the package's macOS binary
+	// dependencies rather than arbitrary local system libraries.
+	env := append(os.Environ(), "XTOOL_VERSION="+xtoolVersion, "XTL_SYSTEM_LIBRARIES=0")
+	args := []string{"build", "--package-path", source, "-c", "release", "--product", "xtool"}
+	if err := b.show(time.Hour, env, "swift", args...); err != nil {
+		return err
+	}
+	binPath, err := b.read(env, "swift", "build", "--package-path", source, "-c", "release", "--show-bin-path")
+	if err != nil {
+		return err
+	}
+	binPath = strings.TrimSpace(binPath)
+	if !filepath.IsAbs(binPath) {
+		return errors.New("Swift did not report an absolute binary directory")
+	}
+	built := filepath.Join(binPath, "xtool")
+	fresh := filepath.Join(staging, "xtool")
+	if err := copyFile(built, fresh); err != nil {
+		return err
+	}
+	if err := os.Chmod(fresh, 0o755); err != nil {
+		return err
+	}
+	if !b.installed(fresh) {
+		return fmt.Errorf("the built xtool did not report version %s", xtoolVersion)
+	}
+	// Keep any old working binary until the new one has passed its version check.
+	return os.Rename(fresh, binary)
 }
 
 // brewPath is Homebrew, which the Mac's tools come from.

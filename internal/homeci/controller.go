@@ -99,6 +99,7 @@ type Controller struct {
 	Setup map[string][]string
 	// Schedule is when this host rebuilds its images.
 	Schedule  Schedule
+	IOS       *iosDeployer
 	Sleep     func(seconds float64)
 	Clock     func() float64
 	LocalHour func() int
@@ -759,6 +760,11 @@ func (c *Controller) Pick(jobs []Job) *Job {
 func (c *Controller) ServeOnce() (bool, error) {
 	if job := c.Pick(c.GitHub.QueuedJobs(c.ServedLabels())); job != nil {
 		return true, c.RunJob(job.Repo, job.Label)
+	}
+	if c.IOS != nil {
+		if err := c.IOS.Poll(); err != nil {
+			logWarn("iOS deployments: %v", err)
+		}
 	}
 	due, err := c.ScheduledBases()
 	if err != nil {

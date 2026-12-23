@@ -11,7 +11,7 @@ The logs are in `C:\ProgramData\HomeCI\logs` or `~/.home-ci/logs`:
 - `provisioning.log`: image builds.
 - One file for each VM, with the VM's output.
 
-Select **8** in the menu to read them.
+Press **4** (Status and logs), then **2** (View logs) to read them.
 
 ## A job stays queued
 
@@ -36,7 +36,7 @@ it. To make it public, open the App's settings, Advanced.
 
 **"GitHub did not accept the App's key".** The key is for a different App,
 or somebody deleted it. Generate a new key in the App's settings. Then
-select **5** in the menu and answer `y`.
+press **3** (Configuration), then **1** (GitHub connection), and answer `y`.
 
 **"Run this in a terminal opened as administrator".** Right-click
 **Start** and select **Terminal (Admin)**. Over SSH, use an administrator
@@ -51,7 +51,7 @@ at the PC ([Hosts](hosts.md#set-up-a-host-over-ssh)).
 
 **An image build fails.** The old image continues to serve jobs.
 `provisioning.log` shows the step that failed. Make sure that the disk has
-sufficient free space. Then select **4** in the menu to try again.
+sufficient free space. Then press **1** (Manage images), then **3** (Build or rebuild selected images) to try again.
 
 **A job passes on GitHub but fails here.** The image has less software than
 GitHub's images ([Images](images.md)). Install the missing software in the

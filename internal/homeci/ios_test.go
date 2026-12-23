@@ -1,0 +1,239 @@
+package homeci
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var testIOSRule = IOSDeployment{Repo: "octo/app", Workflow: "ios.yml", Branch: "main", Artifact: iosArtifactName, UDID: "00008030-0012345678901234"}
+
+func iosRunAnswer(id, attempt int, event, branch, head, conclusion string) object {
+	return object{"id": id, "run_number": id, "run_attempt": attempt, "created_at": "2026-12-20T10:00:00Z",
+		"status": "completed", "event": event, "conclusion": conclusion, "head_branch": branch,
+		"repository": object{"full_name": testIOSRule.Repo}, "head_repository": object{"full_name": head}}
+}
+
+func iosRunRoutes(push, manual any, private bool) map[string]func(map[string]string) answer {
+	return baseRoutes(map[string]func(map[string]string) answer{
+		"GET /installation/repositories?per_page=100&page=1":                                                               route(answer{200, object{"repositories": array{object{"full_name": repo, "private": private}}}, nil}),
+		"GET /repos/octo/app/actions/workflows/ios.yml/runs?branch=main&status=success&event=push&per_page=1":              route(answer{200, object{"workflow_runs": push}, nil}),
+		"GET /repos/octo/app/actions/workflows/ios.yml/runs?branch=main&status=success&event=workflow_dispatch&per_page=1": route(answer{200, object{"workflow_runs": manual}, nil}),
+	})
+}
+
+func TestIOSRunSelectsOnlyTrustedSuccessfulRun(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		push, manual any
+		want         int64
+	}{
+		{"latest", array{iosRunAnswer(20, 1, "push", "main", repo, "success")}, array{iosRunAnswer(21, 2, "workflow_dispatch", "main", repo, "success")}, 21},
+		{"fork", array{iosRunAnswer(20, 1, "push", "main", "fork/app", "success")}, array{}, 0},
+		{"wrong branch", array{iosRunAnswer(20, 1, "push", "other", repo, "success")}, array{}, 0},
+		{"pull request target", array{iosRunAnswer(20, 1, "pull_request_target", "main", repo, "success")}, array{}, 0},
+		{"failed", array{iosRunAnswer(20, 1, "push", "main", repo, "failure")}, array{}, 0},
+		{"no runs", array{}, array{}, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			g, _ := newTestGitHub(t, iosRunRoutes(test.push, test.manual, true), nil, nil)
+			got, err := g.LatestIOSRun(testIOSRule)
+			if err != nil || got.ID != test.want {
+				t.Fatalf("run = %+v, err = %v", got, err)
+			}
+		})
+	}
+	g, api := newTestGitHub(t, iosRunRoutes(array{}, array{}, false), nil, nil)
+	if _, err := g.LatestIOSRun(testIOSRule); err == nil {
+		t.Fatal("a public repository must be explicitly served")
+	}
+	for _, call := range api.calls {
+		if strings.Contains(call.path, "/actions/workflows/") {
+			t.Fatal("read workflow outside allowed repositories")
+		}
+	}
+}
+
+func zipIPA(t *testing.T, names ...string) []byte {
+	t.Helper()
+	var data bytes.Buffer
+	z := zip.NewWriter(&data)
+	for _, name := range names {
+		f, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte("test ipa")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
+}
+
+func TestIOSArtifactExtractOnlyOneNamedFile(t *testing.T) {
+	for _, names := range [][]string{{"../app.ipa"}, {"/app.ipa"}, {"wrong.ipa"}, {"app.ipa", "evil"}} {
+		if _, err := extractIOSIPA(zipIPA(t, names...), iosArtifact{}, t.TempDir()); err == nil {
+			t.Fatalf("accepted %q", names)
+		}
+	}
+	data := zipIPA(t, iosIPAName)
+	root := t.TempDir()
+	if _, err := extractIOSIPA(data, iosArtifact{Digest: "sha256:bad"}, root); err == nil {
+		t.Fatal("accepted digest mismatch")
+	}
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+	p, err := extractIOSIPA(data, iosArtifact{Digest: digest}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(p); err != nil || string(got) != "test ipa" {
+		t.Fatalf("%s %v", got, err)
+	}
+}
+
+func TestIOSArtifactFromRun(t *testing.T) {
+	data := zipIPA(t, iosIPAName)
+	routes := iosRunRoutes(array{}, array{}, true)
+	artifactPath := "GET /repos/octo/app/actions/runs/20/artifacts?name=home-ci-ios&per_page=100&page=1"
+	routes[artifactPath] = route(answer{200, object{"artifacts": array{
+		object{"id": 42, "name": iosArtifactName, "expired": false, "size_in_bytes": len(data)},
+		object{"id": 43, "name": iosArtifactName, "expired": true, "size_in_bytes": len(data)},
+	}}, nil})
+	routes["GET /repos/octo/app/actions/artifacts/42/zip"] = route(answer{200, data, nil})
+	g, _ := newTestGitHub(t, routes, nil, nil)
+	a, err := g.IOSArtifact(testIOSRule, iosRun{ID: 20})
+	if err != nil || a.ID != 42 {
+		t.Fatalf("artifact %+v %v", a, err)
+	}
+	got, err := g.DownloadIOSArtifact(testIOSRule, a)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("artifact download: %v", err)
+	}
+	routes[artifactPath] = route(answer{200, object{"artifacts": array{
+		object{"id": 42, "name": iosArtifactName, "size_in_bytes": len(data)},
+		object{"id": 43, "name": iosArtifactName, "size_in_bytes": len(data)},
+	}}, nil})
+	if _, err := g.IOSArtifact(testIOSRule, iosRun{ID: 20}); err == nil {
+		t.Fatal("ambiguous artifact accepted")
+	}
+}
+
+type fakeIOSHub struct {
+	run       iosRun
+	data      []byte
+	downloads int
+}
+
+func (h *fakeIOSHub) LatestIOSRun(IOSDeployment) (iosRun, error) { return h.run, nil }
+func (h *fakeIOSHub) IOSArtifact(IOSDeployment, iosRun) (iosArtifact, error) {
+	return iosArtifact{ID: 1, Name: iosArtifactName, Size: int64(len(h.data))}, nil
+}
+func (h *fakeIOSHub) DownloadIOSArtifact(IOSDeployment, iosArtifact) ([]byte, error) {
+	h.downloads++
+	return h.data, nil
+}
+
+type fakeIOSInstaller struct {
+	absent   bool
+	installs int
+	path     string
+}
+
+func (i *fakeIOSInstaller) Ready(string) error {
+	if i.absent {
+		return fmt.Errorf("offline")
+	}
+	return nil
+}
+func (i *fakeIOSInstaller) Install(udid, path string) error {
+	i.installs++
+	i.path = path
+	if udid != testIOSRule.UDID {
+		return fmt.Errorf("wrong UDID")
+	}
+	_, err := os.Stat(path)
+	return err
+}
+
+func TestIOSDeploymentRetriesAndRemembersAcrossRestart(t *testing.T) {
+	root := t.TempDir()
+	if err := saveJSON(filepath.Join(root, iosRulesFile), []IOSDeployment{testIOSRule}); err != nil {
+		t.Fatal(err)
+	}
+	hub := &fakeIOSHub{run: iosRun{ID: 20, Number: 20, Attempt: 1, CreatedAt: "2026-12-20T10:00:00Z"}, data: zipIPA(t, iosIPAName)}
+	installer := &fakeIOSInstaller{absent: true}
+	now := time.Now()
+	clock := func() time.Time { return now }
+	poll := func() {
+		t.Helper()
+		if err := (&iosDeployer{Root: root, GitHub: hub, Installer: installer, Clock: clock}).Poll(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll()
+	if hub.downloads != 0 || installer.installs != 0 {
+		t.Fatal("downloaded while offline")
+	}
+	installer.absent = false
+	poll()
+	if installer.installs != 0 {
+		t.Fatal("did not wait before retrying")
+	}
+	now = now.Add(iosRetry)
+	poll()
+	if installer.installs != 1 || hub.downloads != 1 {
+		t.Fatal("did not install after reconnect")
+	}
+	if exists(installer.path) {
+		t.Fatal("did not remove temporary IPA")
+	}
+	poll()
+	if installer.installs != 1 {
+		t.Fatal("installed same run twice")
+	}
+	hub.run = iosRun{ID: 19, Number: 19, Attempt: 2, CreatedAt: "2026-12-19T10:00:00Z"}
+	poll()
+	if installer.installs != 1 {
+		t.Fatal("installed an older run")
+	}
+	hub.run = iosRun{ID: 21, Number: 21, Attempt: 1, CreatedAt: "2026-12-21T10:00:00Z"}
+	poll()
+	if installer.installs != 2 {
+		t.Fatal("did not deploy a new build")
+	}
+	hub.run.Attempt++
+	poll()
+	if installer.installs != 3 {
+		t.Fatal("did not deploy a rerun")
+	}
+	if err := saveJSON(filepath.Join(root, iosRulesFile), []IOSDeployment{}); err != nil {
+		t.Fatal(err)
+	}
+	hub.run.Attempt++
+	poll()
+	if installer.installs != 3 {
+		t.Fatal("installed after removing deployment")
+	}
+}
+
+func TestIOSSetupInstructionsUseStandaloneCLI(t *testing.T) {
+	for _, fragment := range []string{"Install xtool and sign in to Apple", "downloads, checks, builds and installs", "Home-ci checks for devices on Wi-Fi", "log out of the Mac desktop", "Developer Mode"} {
+		if !strings.Contains(iosSetupGuide, fragment) {
+			t.Errorf("missing %q", fragment)
+		}
+	}
+	for _, fragment := range []string{"app.ipa", "actions/upload-artifact@v4", "home-ci-ios", "Payload"} {
+		if !strings.Contains(iosWorkflowExample(iosArtifactName), fragment) {
+			t.Errorf("missing %q", fragment)
+		}
+	}
+}

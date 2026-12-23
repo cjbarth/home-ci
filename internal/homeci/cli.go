@@ -123,6 +123,7 @@ var commands = []commandSpec{
 			f.Var(&o.publicRepositories, "public-repository", "a public repository whose jobs to run, "+
 				"after reading docs/security.md; repeat for each; default: the ones this host has")
 		}},
+	{"configure-ios", "set up or remove automatic iOS deployment on a Mac", "", nil},
 	{"upgrade", "download a release of home-ci and install it", "",
 		func(f *flag.FlagSet, o *options) {
 			f.StringVar(&o.to, "to", "", "a release tag, vX.Y.Z, or edge for the newest build of main; default: the newest release")
@@ -754,7 +755,7 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 	fmt.Println(items(true, "Open the App's settings in a browser there: "+settingsPage,
 		"Select Credentials, then the Key pairs tab, and make a new key. The browser downloads a key for "+
 			"that computer.",
-		"In home-ci's menu there, choose 5 and answer y.",
+		"In home-ci's menu there, choose 3, then 1, and answer y.",
 		fmt.Sprintf("Enter the App ID %d, the downloaded key file, and these accounts: %s", made.ID,
 			strings.Join(owners, " "))))
 	fmt.Println("\n" + wrap("Each computer has its own key. Never copy a key to another computer or send it to "+
@@ -958,6 +959,9 @@ func runCommand(o *options) (int, error) {
 			return 1, fmt.Errorf("set up GitHub first: %s, or %s with the App of another host", command("create-app"),
 				command("configure-github"))
 		}
+		if runtime.GOOS == "darwin" && client != nil {
+			ctl.IOS = &iosDeployer{Root: root, GitHub: client, Installer: xtoolInstaller{Binary: iosBinary(root)}, Clock: time.Now}
+		}
 		return 0, ctl.Serve()
 	case "status":
 		return 0, status(ctl, settings, o.json)
@@ -967,6 +971,22 @@ func runCommand(o *options) (int, error) {
 	}
 	if o.action == "menu" {
 		return runMenu(ctl), nil
+	}
+	if o.action == "configure-ios" {
+		if runtime.GOOS != "darwin" {
+			return 1, errors.New("iOS deployment is available on the Mac host")
+		}
+		if !interactive() {
+			return 1, errors.New("configure-ios needs an interactive terminal")
+		}
+		if err := secureRoot(root); err != nil {
+			return 1, err
+		}
+		err := newMenu(ctl).configureIOS(client)
+		if errors.Is(err, errEndOfInput) {
+			return 0, nil
+		}
+		return 0, err
 	}
 	// These build images or check their sources, with the host's tools.
 	switch o.action {
@@ -1008,6 +1028,9 @@ func runCommand(o *options) (int, error) {
 		fmt.Printf("The controller stops after its current job. To start it again: %s\n", command("start"))
 		return 0, nil
 	case "start":
+		if err := ensureControllerInstalled(ctl, serviceState(), installService); err != nil {
+			return 1, err
+		}
 		if err := removeFile(ctl.DrainFile); err != nil {
 			return 1, err
 		}
@@ -1142,13 +1165,29 @@ func status(ctl *Controller, settings Record, asJSON bool) error {
 	if text := installedVersion(ctl.Root); text != "" {
 		installed = text
 	}
-	data, err := json.MarshalIndent(map[string]any{
+	report := map[string]any{
 		"version": version(), "installed_version": installed, "bases": bases, "active_job": active,
 		"active_base_build": building, "tools": tools,
 		"refresh":            map[string]any{"week": ctl.Schedule.Week, "night": weekdays[ctl.Schedule.Night]},
 		"scheduled_rebuilds": due, "service": serviceState(), "github_configured": ctl.GitHub != nil,
 		"free_gib": float64(int(free*10+0.5)) / 10, "drain_requested": exists(ctl.DrainFile),
-	}, "", "  ")
+	}
+	if runtime.GOOS == "darwin" {
+		rules, err := readIOSRules(ctl.Root)
+		if err != nil {
+			return err
+		}
+		states, err := readIOSStatus(ctl.Root)
+		if err != nil {
+			return err
+		}
+		deployments := make([]map[string]any, 0, len(rules))
+		for _, r := range rules {
+			deployments = append(deployments, map[string]any{"rule": r, "status": states[r.key()]})
+		}
+		report["ios_deployments"] = deployments
+	}
+	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
 	}

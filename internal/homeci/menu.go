@@ -26,6 +26,7 @@ type menu struct {
 	ctl *Controller
 	in  *bufio.Reader
 	out io.Writer
+	key func() (string, error)
 }
 
 var errEndOfInput = errors.New("end of input")
@@ -57,7 +58,10 @@ func newestKey() string {
 }
 
 func (m *menu) yes(prompt string) (bool, error) {
-	answer, err := m.input(prompt + " [y/N] ")
+	answer, err := m.keyChoice(prompt + " [y/N] ")
+	if strings.EqualFold(answer, "q") {
+		return false, errEndOfInput
+	}
 	return strings.EqualFold(answer, "y"), err
 }
 
@@ -81,12 +85,24 @@ func (m *menu) choose(items []string, multiple bool) ([]string, error) {
 	}
 	prompt := "Number or Enter to cancel: "
 	if multiple {
-		prompt = "Numbers (space separated), all, or Enter to cancel: "
+		prompt = "Numbers (space separated), all, or 0/h/Enter to cancel: "
 	}
-	choice, err := m.input(prompt)
+	var choice string
+	var err error
+	if !multiple && len(items) <= 9 {
+		choice, err = m.keyChoice("Number or 0/h to cancel: ")
+	} else {
+		choice, err = m.input(prompt)
+	}
 	choice = strings.ToLower(choice)
 	if err != nil || choice == "" {
 		return nil, err
+	}
+	if choice == "q" {
+		return nil, errEndOfInput
+	}
+	if choice == "h" || choice == "0" {
+		return nil, nil
 	}
 	if multiple && choice == "all" {
 		return items, nil
@@ -117,7 +133,7 @@ func (m *menu) logs() error {
 	paths, _ := filepath.Glob(filepath.Join(folder, "*.log"))
 	if len(paths) == 0 {
 		fmt.Fprintln(m.out, "No logs.")
-		return nil
+		return m.pause()
 	}
 	modified := map[string]int64{}
 	for _, path := range paths {
@@ -145,40 +161,23 @@ func (m *menu) logs() error {
 	}
 	fmt.Fprintln(m.out, strings.Join(lines, "\n"))
 	fmt.Fprintln(m.out, "Full log: "+path)
-	return nil
-}
-
-func (m *menu) resources() {
-	free, err := diskFree(m.ctl.Root)
-	if err == nil {
-		fmt.Fprintf(m.out, "Storage at %s: %.1f GiB free\n", m.ctl.Root, float64(free)/GiB)
-	}
-	for _, baseID := range hostBases() {
-		fmt.Fprintf(m.out, "%s: %d GiB free space required to build\n", baseID, Bases[baseID].BuildGiB)
-	}
-	fmt.Fprintf(m.out, "Job clones require %d GiB free.\n", JobFreeGiB)
+	return m.pause()
 }
 
 const menuOptions = `
-1. Build missing images
-2. Check for image updates
-3. Refresh outdated images
-4. Build or rebuild selected images
-5. Connect to GitHub
-6. Start controller
-7. Stop controller after current job
-8. View logs
-9. View storage requirements
-10. Upgrade home-ci to the newest release
-0. Exit`
+1. Manage images
+2. Manage controller
+3. Configuration
+4. Status and logs
+5. Update home-ci
+0. Exit (q)`
 
 func runMenu(ctl *Controller) int {
 	if !interactive() {
-		fmt.Fprintln(os.Stderr, wrap(fmt.Sprintf("The menu needs an interactive terminal. Use %s for the commands.",
-			command("--help"))))
+		fmt.Fprintln(os.Stderr, wrap(fmt.Sprintf("The menu needs an interactive terminal. Use %s for the commands.", command("--help"))))
 		return 2
 	}
-	m := &menu{ctl: ctl, in: bufio.NewReader(os.Stdin), out: os.Stdout}
+	m := newMenu(ctl)
 	err := m.loop()
 	if errors.Is(err, errEndOfInput) {
 		fmt.Fprintln(m.out)
@@ -192,54 +191,72 @@ func runMenu(ctl *Controller) int {
 }
 
 func (m *menu) loop() error {
-	ctl := m.ctl
-	online := false
 	for {
+		ctl := m.ctl
 		settings, err := loadRecord(filepath.Join(ctl.Root, "config.json"))
 		if err != nil {
 			return err
 		}
 		state := serviceState()
-		github := "Not configured"
-		if settingsGitHub(settings) != nil {
-			github = "Configured"
-		}
-		fmt.Fprintf(m.out, "\nhome-ci\nController: %s | GitHub: %s\n", state, github)
-		active := "None"
-		var job activeJob
-		if found, _ := loadJSON(ctl.ActiveFile, &job); found {
-			active = job.Repo + " " + job.Label
-		}
-		if exists(ctl.DrainFile) {
-			active += " | Drain requested"
-		}
-		fmt.Fprintln(m.out, "Active job: "+active)
-		building := "None"
-		var journal buildJournal
-		if found, _ := loadJSON(ctl.BuildingFile, &journal); found {
-			building = journal.Base
-		}
-		fmt.Fprintln(m.out, "Image build: "+building)
-		free, _ := freeGiB(ctl.Root)
-		fmt.Fprintf(m.out, "Free storage: %.1f GiB | Rebuilds: %s nights, 01:00-06:00\n", free,
-			weekdays[ctl.Schedule.Night])
-		if online {
-			fmt.Fprintln(m.out, "Checking source metadata. No images are downloaded.")
-		}
-		rows, err := inspect(ctl, online)
+		free, err := freeGiB(ctl.Root)
 		if err != nil {
 			return err
 		}
-		online = false
-		showImages(m.out, rows)
-		fmt.Fprintln(m.out, "\n"+nextText(nextSteps(ctl, settings, state)))
+		fmt.Fprintln(m.out, "\n"+strings.Join(hostOverview(ctl, settings, state, version(), installedVersion(ctl.Root), free), "\n"))
+		fmt.Fprintln(m.out, nextText(nextSteps(ctl, settings, state)))
 		fmt.Fprintln(m.out, menuOptions)
-		choice, err := m.input("Select: ")
+		choice, err := m.selectKey()
 		if err != nil {
 			return err
 		}
 		switch choice {
 		case "0":
+			return nil
+		case "h":
+			continue
+		case "1":
+			err = m.images()
+		case "2":
+			err = m.controllerMenu()
+		case "3":
+			err = m.configuration()
+		case "4":
+			err = m.diagnostics()
+		case "5":
+			if launch("upgrade", "--check") == 0 {
+				var yes bool
+				yes, err = m.yes("Upgrade to the newest release?")
+				if err == nil && yes {
+					launch("upgrade")
+				}
+			}
+			if err == nil {
+				err = m.pause()
+			}
+		default:
+			fmt.Fprintln(m.out, "Invalid selection.")
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (m *menu) images() error {
+	for {
+		rows, err := inspect(m.ctl, false)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(m.out, "\n"+section("Manage images")+"\n")
+		showImages(m.out, rows)
+		fmt.Fprintln(m.out, "\n1. Build missing images\n2. Check for updates\n3. Build or rebuild selected images\n0. Back (h)")
+		choice, err := m.selectKey()
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case "0", "h":
 			return nil
 		case "1":
 			var missing []string
@@ -250,46 +267,170 @@ func (m *menu) loop() error {
 			}
 			err = m.confirmBuild("install", missing)
 		case "2":
-			online = true
-		case "3":
 			fmt.Fprintln(m.out, "Checking source metadata. No images are downloaded.")
-			checked, err := inspect(ctl, true)
-			if err != nil {
-				return err
+			checked, e := inspect(m.ctl, true)
+			if e != nil {
+				return e
 			}
 			showImages(m.out, checked)
 			var due []string
+			failed := false
 			for _, row := range checked {
+				failed = failed || row.CheckFailed
 				if row.Due {
 					due = append(due, row.BaseID)
 				}
 			}
-			err = m.confirmBuild("refresh", due)
-		case "4":
+			if failed {
+				fmt.Fprintln(m.out, "Some images could not be checked. See the status table.")
+			}
+			if len(due) > 0 {
+				err = m.confirmBuild("refresh", due)
+			} else if !failed {
+				fmt.Fprintln(m.out, "No images to refresh.")
+			}
+		case "3":
 			var chosen []string
 			if chosen, err = m.choose(hostBases(), true); err == nil {
+				if len(chosen) == 0 {
+					continue
+				}
 				err = m.confirmBuild("refresh", chosen)
 			}
-		case "5":
-			err = m.configureGitHub()
-		case "6":
-			launch("start")
-		case "7":
-			launch("stop")
-		case "8":
-			err = m.logs()
-		case "9":
-			m.resources()
-		case "10":
-			launch("upgrade", "--check")
-			var upgradeNow bool
-			if upgradeNow, err = m.yes("Upgrade to the newest release?"); upgradeNow {
-				launch("upgrade")
+		default:
+			fmt.Fprintln(m.out, "Invalid selection.")
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := m.pause(); err != nil {
+			return err
+		}
+	}
+}
+
+func (m *menu) controllerMenu() error {
+	for {
+		state := serviceState()
+		running := serviceRunning(state) && !exists(m.ctl.DrainFile)
+		action := "Start controller"
+		if running {
+			action = "Stop controller after current job"
+		}
+		if strings.EqualFold(state, "Not installed") {
+			action = "Install and start controller"
+		}
+		displayState := state
+		if exists(m.ctl.DrainFile) {
+			displayState += "; stops after its current job"
+		}
+		fmt.Fprintf(m.out, "\n%s\n\nController: %s\n1. %s\n0. Back (h)\n", section("Manage controller"), displayState, action)
+		choice, err := m.selectKey()
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case "0", "h":
+			return nil
+		case "1":
+			ok, err := m.yes(action + "?")
+			if err != nil {
+				return err
+			}
+			if ok {
+				if running {
+					launch("stop")
+				} else {
+					launch("start")
+				}
+				if err := m.pause(); err != nil {
+					return err
+				}
+				return nil
 			}
 		default:
 			fmt.Fprintln(m.out, "Invalid selection.")
 		}
+	}
+}
+
+func (m *menu) configuration() error {
+	for {
+		fmt.Fprintln(m.out, "\n"+section("Configuration")+"\n\n1. GitHub connection\n2. App deployments\n0. Back (h)")
+		choice, err := m.selectKey()
 		if err != nil {
+			return err
+		}
+		switch choice {
+		case "0", "h":
+			return nil
+		case "1":
+			if err := m.configureGitHub(); err != nil {
+				return err
+			}
+			if err := m.pause(); err != nil {
+				return err
+			}
+		case "2":
+			if err := m.appDeployments(); err != nil {
+				return err
+			}
+		default:
+			fmt.Fprintln(m.out, "Invalid selection.")
+		}
+	}
+}
+
+func (m *menu) appDeployments() error {
+	// The category and key are the same on both hosts. Only the Mac offers
+	// the iOS setup actions; this is the place for other device types later.
+	if runtime.GOOS != "darwin" {
+		fmt.Fprintln(m.out, "\n"+section("App deployments")+"\n")
+		fmt.Fprintln(m.out, wrap("iOS deployment is configured on the Mac host. Select Configuration, then App deployments there. Windows has no local deployment configuration."))
+		return m.pause()
+	}
+	// Reload GitHub settings changed earlier in this menu.
+	settings, err := loadRecord(filepath.Join(m.ctl.Root, "config.json"))
+	if err != nil {
+		return err
+	}
+	if err := secureRoot(m.ctl.Root); err != nil {
+		return err
+	}
+	return m.configureIOS(githubFor(settings))
+}
+
+func (m *menu) diagnostics() error {
+	for {
+		fmt.Fprintln(m.out, "\n"+section("Status and logs")+"\n\n1. Detailed host status\n2. View logs\n0. Back (h)")
+		choice, err := m.selectKey()
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case "0", "h":
+			return nil
+		case "1":
+			settings, err := loadRecord(filepath.Join(m.ctl.Root, "config.json"))
+			if err != nil {
+				return err
+			}
+			free, err := freeGiB(m.ctl.Root)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(m.out, statusText(m.ctl, settings, serviceState(), version(), installedVersion(m.ctl.Root), free))
+		case "2":
+			if err := m.logs(); err != nil {
+				return err
+			}
+			continue
+		default:
+			fmt.Fprintln(m.out, "Invalid selection.")
+			continue
+		}
+		if err := m.pause(); err != nil {
 			return err
 		}
 	}

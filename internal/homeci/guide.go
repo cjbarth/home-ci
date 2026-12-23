@@ -90,22 +90,21 @@ func nextSteps(ctl *Controller, settings Record, serviceState string) []string {
 	bases, _ := ctl.BaseRecords()
 	var steps []string
 	if len(owners) == 0 {
-		steps = append(steps, fmt.Sprintf("Connect home-ci to GitHub: choose 5 in the menu (or run %s).",
+		steps = append(steps, fmt.Sprintf("Connect home-ci to GitHub: choose 3 (Configuration), then 1 (GitHub connection) (or run %s).",
 			command("create-app")))
 	}
 	if len(bases) == 0 {
-		steps = append(steps, fmt.Sprintf("Build the images: choose 1 in the menu (or run %s). The first build "+
-			"takes hours. To build one image first, choose 4.", command("install")))
+		steps = append(steps, fmt.Sprintf("Build the images: choose 1 (Manage images), then 1 (Build missing images) (or run %s). The first build "+
+			"takes hours. To build one image first, choose 1, then 3.", command("install")))
 	} else if len(owners) > 0 {
 		switch {
 		case exists(ctl.DrainFile):
 			steps = append(steps, fmt.Sprintf("The controller stops after its current job. To start it again, "+
-				"choose 6 in the menu (or run %s).", command("start")))
+				"choose 2 (Manage controller), then 1 (or run %s).", command("start")))
 		case strings.EqualFold(strings.TrimSpace(serviceState), "not installed"):
-			steps = append(steps, fmt.Sprintf("Install the boot service and start the controller: choose 1 in the "+
-				"menu (or run %s).", command("install")))
+			steps = append(steps, fmt.Sprintf("Install the boot service and start the controller: choose 2 (Manage controller), then 1 (or run %s).", command("start")))
 		case !serviceRunning(serviceState):
-			steps = append(steps, fmt.Sprintf("Start the controller: choose 6 in the menu (or run %s).",
+			steps = append(steps, fmt.Sprintf("Start the controller: choose 2 (Manage controller), then 1 (or run %s).",
 				command("start")))
 		}
 	}
@@ -128,10 +127,9 @@ func when(timestamp float64) string {
 	return time.Unix(int64(timestamp), 0).Format("2006-01-02 15:04")
 }
 
-func statusText(ctl *Controller, settings Record, serviceState, version, installed string, free float64) string {
+func hostOverview(ctl *Controller, settings Record, serviceState, version, installed string, free float64) []string {
 	github := settingsGitHub(settings)
 	owners := stringList(github["owners"])
-	bases, _ := ctl.BaseRecords()
 	head := "home-ci " + version
 	if installed != "" && installed != version {
 		head += fmt.Sprintf(" (the boot service runs %s)", installed)
@@ -148,6 +146,29 @@ func statusText(ctl *Controller, settings Record, serviceState, version, install
 	if public := stringList(github["public_repositories"]); len(public) > 0 {
 		lines = append(lines, "Public repositories served: "+strings.Join(public, ", "))
 	}
+	var active activeJob
+	if found, _ := loadJSON(ctl.ActiveFile, &active); found {
+		lines = append(lines, fmt.Sprintf("Job: %s, %s, in %s", active.Repo, active.Label, active.VM))
+	} else {
+		lines = append(lines, "Job: none")
+	}
+	var building buildJournal
+	if found, _ := loadJSON(ctl.BuildingFile, &building); found {
+		lines = append(lines, "Image build: "+building.Base)
+	} else {
+		lines = append(lines, "Image build: none")
+	}
+	if runtime.GOOS == "darwin" {
+		lines = append(lines, iosStatusLines(ctl.Root)...)
+	}
+	bases, _ := ctl.BaseRecords()
+	lines = append(lines, fmt.Sprintf("Images: %d/%d built | Free space: %.1f GiB", len(bases), len(hostBases()), free))
+	return lines
+}
+
+func statusText(ctl *Controller, settings Record, serviceState, version, installed string, free float64) string {
+	lines := hostOverview(ctl, settings, serviceState, version, installed, free)
+	bases, _ := ctl.BaseRecords()
 	lines = append(lines, fmt.Sprintf("Images (each rebuilt every %d weeks, on a %s night from 01:00 to 06:00):",
 		RefreshSlots, weekdays[ctl.Schedule.Night]))
 	tools, _ := ctl.Tools()
@@ -178,19 +199,11 @@ func statusText(ctl *Controller, settings Record, serviceState, version, install
 		sort.Strings(extra)
 		lines = append(lines, "Labels of the settings: "+strings.Join(extra, "; "))
 	}
-	var active activeJob
-	if found, _ := loadJSON(ctl.ActiveFile, &active); found {
-		lines = append(lines, fmt.Sprintf("Job: %s, %s, in %s", active.Repo, active.Label, active.VM))
-	} else {
-		lines = append(lines, "Job: none")
+	lines = append(lines, "Storage at "+ctl.Root+":")
+	for _, baseID := range hostBases() {
+		lines = append(lines, fmt.Sprintf("  %s: %d GiB free space required to build", baseID, Bases[baseID].BuildGiB))
 	}
-	var building buildJournal
-	if found, _ := loadJSON(ctl.BuildingFile, &building); found {
-		lines = append(lines, "Image build: "+building.Base)
-	} else {
-		lines = append(lines, "Image build: none")
-	}
-	lines = append(lines, fmt.Sprintf("Free space: %.1f GiB", free), "")
+	lines = append(lines, fmt.Sprintf("Job clones require %d GiB free.", JobFreeGiB), "")
 	lines = append(lines, nextText(nextSteps(ctl, settings, serviceState)))
 	return strings.Join(lines, "\n")
 }

@@ -29,6 +29,16 @@
 - On the PC, home-ci controls Hyper-V with PowerShell script files in
   `C:\ProgramData\HomeCI\scripts`. You can read all that it runs.
 
+## iOS deployments
+
+- The host user must name a trusted repository, workflow, branch and paired
+  device. Only a successful push or manual run on that branch can deploy.
+- The artifact contains one IPA. The controller gives it to xtool, not to
+  a shell. The workflow cannot select a host command or device.
+- The standalone xtool CLI stores its Apple credentials on the Mac, not in
+  the VM. Trust the code of the selected workflow and branch: its app will
+  be installed on your device. Use a separate Apple account for development.
+
 ## Pull requests from forks
 
 > **Warning:** A pull request from a fork must not run on your hosts.

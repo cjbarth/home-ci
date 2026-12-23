@@ -189,6 +189,21 @@ func sudo(args ...string) (string, error) {
 	return runTool(10*time.Minute, nil, nil, "sudo", args...)
 }
 
+// Start can repair the boot service without rebuilding the existing images.
+func ensureControllerInstalled(ctl *Controller, state string, install func(string) error) error {
+	if !strings.EqualFold(strings.TrimSpace(state), "Not installed") {
+		return nil
+	}
+	bases, err := ctl.BaseRecords()
+	if err != nil {
+		return err
+	}
+	if len(bases) == 0 || ctl.GitHub == nil {
+		return fmt.Errorf("connect GitHub and build an image before installing the controller")
+	}
+	return install(ctl.Root)
+}
+
 // installService installs the boot service, which runs the copy of this
 // program in the state folder.
 func installService(root string) error {

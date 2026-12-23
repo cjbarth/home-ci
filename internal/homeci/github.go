@@ -49,7 +49,13 @@ func sendHTTP(method, url string, headers map[string]string, body []byte) (int, 
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
-	client := &http.Client{Transport: httpClient.Transport, Timeout: 60 * time.Second,
+	timeout := 60 * time.Second
+	// A build artifact can be much larger than a JSON API answer or a log.
+	artifact := strings.Contains(url, "/actions/artifacts/") && strings.HasSuffix(url, "/zip")
+	if artifact {
+		timeout = 5 * time.Minute
+	}
+	client := &http.Client{Transport: httpClient.Transport, Timeout: timeout,
 		// A job log is a redirect to a storage host, which must not get the token.
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
@@ -63,7 +69,14 @@ func sendHTTP(method, url string, headers map[string]string, body []byte) (int, 
 		return 0, nil, nil, err
 	}
 	defer response.Body.Close()
-	content, err := io.ReadAll(response.Body)
+	var readerBody io.Reader = response.Body
+	if artifact {
+		readerBody = io.LimitReader(readerBody, iosMaxArchive+1)
+	}
+	content, err := io.ReadAll(readerBody)
+	if artifact && len(content) > iosMaxArchive {
+		return 0, nil, nil, errors.New("artifact archive exceeds 512 MiB")
+	}
 	if err != nil {
 		return 0, nil, nil, err
 	}
