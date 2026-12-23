@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -28,6 +29,29 @@ func (g *GitHub) iosRepository(r IOSDeployment) error {
 		}
 	}
 	return fmt.Errorf("home-ci does not serve repository %s", r.Repo)
+}
+
+// Use the same Actions read permission as artifact downloads.
+func (g *GitHub) iosWorkflows(repo string) ([]string, error) {
+	items, err := g.pages(repoOwner(repo), "/repos/"+repo+"/actions/workflows?", "workflows")
+	if err != nil {
+		return nil, err
+	}
+	workflows, err := decodeAll[struct {
+		Path string `json:"path"`
+	}](items)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, workflow := range workflows {
+		name, ok := strings.CutPrefix(workflow.Path, ".github/workflows/")
+		if ok && iosWorkflowPattern.MatchString(name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return slices.Compact(names), nil
 }
 
 // LatestIOSRun selects only successful push or manual runs on the selected

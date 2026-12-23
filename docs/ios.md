@@ -1,80 +1,41 @@
-# iOS app deployment (experimental)
+# iOS deployment (experimental)
 
-home-ci can install the app from a successful GitHub Actions workflow on an
-iPhone or iPad on your local network. The Mac that runs the controller
-must be awake. The device can need to be unlocked.
+The Mac host uses the standalone [xtool CLI](https://github.com/xtool-org/xtool)
+to sign and install IPA artifacts over Wi-Fi. Keep the Mac awake and the
+controller running. You do not need a VPN, another app store or a new VM image.
 
-The Mac signs and installs the app with the standalone
-[xtool CLI](https://github.com/xtool-org/xtool). The VM has no access to the
-Apple credentials or the local network. The GitHub App already has the
-Actions read permission for the artifact. You do not need a VPN, another
-app store, a paid Apple developer account for a basic app, or a new VM image.
+## Setup
 
-## Set up the Mac and device
+1. Open **Configuration > App deployments** (3, 2).
+   Select **1. Install xtool and sign in to Apple**.
+   Home-ci builds xtool on the host. It needs Swift 6.2 or later.
+   Use a separate Apple ID: xtool uses an unofficial Apple API and an
+   external anisette service.
+2. Select **5. Pair a device**. Follow the Finder instructions.
+   Check that Finder shows the device without the USB cable.
+3. Select **2. Add a deployment**. Select the device, repository and workflow.
+   Enter the branch and artifact name. Select only code you trust.
+4. Add the IPA artifact to the workflow if necessary. Option 4 shows an
+   example. Home-ci can deploy a previous successful run at the next idle poll.
 
-1. Set up home-ci on the Mac as usual. Connect it to GitHub and start the
-   controller. If this is an existing host, upgrade home-ci first. The
-   boot service must run the version that includes iOS deployment. Check
-   `status` for the installed version.
-2. Press **3** (Configuration), then **2** (App deployments) in the Mac menu,
-   or type `configure-ios`. Select **1. Install xtool and sign in to Apple**.
-   Home-ci downloads the pinned xtool 1.26.0 source and checks its revision.
-   It applies a temporary login fix for [xtool issue 538](https://github.com/xtool-org/xtool/issues/538).
-   It builds and installs the standalone CLI with its runtime libraries.
-   The build reports version 1.26.0-homeci.1. It uses the Mac anisette
-   server at mac-ani.jkcoxson.com. Sign in again after this change.
-   These files stay on this Mac. They are not part of the home-ci release.
-   Home-ci reuses the installed version on later runs. You do not need to
-   build xtool manually.
-   If home-ci reports that Swift 6.2 or later is missing, install or update
-   Apple's command-line tools or Xcode, then select 1 again.
-   Home-ci checks the authentication service before it asks for your password.
-   Sign in to Apple when asked. Enter the two-factor authentication code
-   and select your development team.
-   Pair the unlocked device with Finder over USB. Select **Show this
-   [device] when on Wi-Fi** and unplug the cable. Option **5. Show one-time
-   setup instructions** has the full pairing and Developer Mode steps.
-3. Select **2. Add a deployment**. Select the device. Enter the repository,
-   the workflow filename (not the workflow's display name), the branch and
-   the Actions artifact name. Confirm the deployment. Select only a
-   repository, workflow and branch that you trust.
-4. Copy the workflow example from the menu. Make the `APP_PATH` name match
-   your build's iOS device `.app` output. If the build already makes an IPA,
-   copy it to `app.ipa` instead. Push the workflow to the selected branch.
-5. Run the workflow by a push or **Run workflow** on that branch. It must
-   succeed. home-ci installs the latest successful build when the Mac is
-   idle (this can be a run that succeeded before you added the deployment).
-   If the device asks, enable Developer Mode in Settings > Privacy &
-   Security and trust the developer in Settings > General > VPN & Device
-   Management. Unlock the device if installation waits.
+On first install, enable Developer Mode in **Settings > Privacy & Security**.
+If the option is not yet available, try the first install.
+If asked, trust the developer in **Settings > General > VPN & Device Management**.
 
-The standalone CLI is important. The packaged xtool Mac app uses the data
-protection Keychain, which needs a user login session. The standalone
-binary uses [file-based storage](https://github.com/xtool-org/xtool/blob/1.26.0/Sources/XKit/Utilities/KeyValueStorage.swift)
-in `~/.config/xtool/data`, with
-access limited to your user. Do not copy these files to a VM or GitHub.
-xtool uses an unofficial Apple API and an external anisette service for a
-free Apple account. Use a separate Apple ID for development.
-
-After the first install, log out of the Mac desktop. Run the workflow
-again. Check that the app on the device changes and that the controller
-reports installation. The controller runs as your user at boot. The
-logged-out installation has not yet been verified on real hardware.
-
-Read Apple's instructions for [Wi-Fi pairing](https://support.apple.com/en-gb/102471)
+Apple's instructions: [Wi-Fi pairing](https://support.apple.com/en-gb/102471)
 and [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 
-## Workflow
+## Build artifact
 
-Use `runs-on: home-ci-macos-arm64`. Build for an iOS device (`iphoneos`),
-not for the simulator. The guest does not need your Apple signing identity.
-An unsigned app with the usual bundle layout is sufficient for basic apps.
-For example, for an Xcode project, use `CODE_SIGNING_ALLOWED=NO` in the
-`xcodebuild` command. A Flutter project can use `flutter build ios --no-codesign`.
-Check that the output is the correct device `.app` for your project.
+Build for an iOS device (`iphoneos`), not the simulator.
+The host signs the app. Do not put the Apple credentials or signing keys
+in the VM or GitHub.
 
-Add the steps below after the build. Change `APP_PATH` to the actual path
-of the app. The artifact name must match the name in the home-ci menu.
+Upload one file named `app.ipa` in the artifact. The IPA must contain
+`Payload/YourApp.app`. The ZIP limit is 512 MiB. The IPA limit is 1 GiB.
+Use the artifact name from the deployment rule.
+
+If the build does not make an IPA, set `APP_PATH` to the device app bundle.
 
 ```yaml
       - name: Package iOS app
@@ -94,59 +55,48 @@ of the app. The artifact name must match the name in the home-ci menu.
           compression-level: 0
 ```
 
-Only upload one file in the artifact. Name it `app.ipa`. The IPA must hold
-`Payload/YourApp.app`. Do not upload an encrypted App Store app. The app
-must use capabilities that your development team supports. The artifact ZIP
-can be at most 512 MiB. The IPA can be at most 1 GiB.
+Only successful `push` and `workflow_dispatch` runs on the selected branch
+can deploy. Home-ci does not deploy from pull requests or other repositories.
+The entire workflow must succeed.
 
-The workflow must run by `push` or `workflow_dispatch` on the exact branch
-that you selected. home-ci does not deploy from pull requests,
-`pull_request_target` or `workflow_run` events, from other repositories, or
-from failed or cancelled runs. It checks that the repository is one that
-home-ci already serves. The job can run on another host: the Mac downloads
-the artifact through GitHub. No LAN access is necessary in the guest.
+## Deployment
 
-## What happens after a build
+The controller checks for deployments when no job waits. It selects the
+latest successful run. It does not install the same run attempt twice.
+Failed installs retry after five minutes. They do not change the workflow result.
 
-The controller checks the deployment rules when no job waits. It selects
-the latest successful run, including a new attempt of a run. It downloads
-and extracts the IPA to a temporary folder. It calls xtool with the selected
-device UDID. It records the last successfully installed run so it does not
-install it again after a restart. If a newer run succeeds, home-ci installs
-that one instead of an earlier build that did not deploy.
+Check deployment status in the menu. Read `controller.log` for xtool errors.
+Remove the rule to stop future installs.
 
-If the device is not available or a deployment fails, home-ci waits five
-minutes before it tries again. It does not change the workflow result or
-stop the build controller. It removes the temporary files after each attempt.
-An install already in progress can take up to five minutes. The download
-can also take up to five minutes. The controller starts no other job until
-the attempt ends. It checks for jobs again before the next deployment.
+Free development profiles typically expire after seven days.
+Run the workflow again to renew the app. Home-ci does not re-sign an unchanged
+build. Free accounts also have limits on apps and App IDs.
 
-The main menu and `status` report each deployment's latest result. Press
-**4** (Status and logs), then **2** (View logs). Select `controller.log`
-for the xtool output. Press **3**, then **2**, then **3** (Remove a
-deployment), to stop future installations to that device from that workflow. An installation in progress can finish.
+After the first install, log out of the Mac desktop and test a new build.
+Installation from the boot service on a logged-out Mac is not yet verified.
 
-## If it fails
+## Troubleshooting
 
-- **No device on Wi-Fi:** Unlock the device. Make sure both computers are
-  on the same local network. Repeat the USB pairing and Wi-Fi option.
-- **xtool setup failed:** Read the error. If the Apple tools are missing or
-  too old, install or update them, then select option 1 again. Home-ci
-  discards an incomplete build and keeps any previous installed binary.
-- **Apple login expired:** Press **3**, then **2**, then **1** and sign in again.
-- **Certificate approval required:** The service never approves revocation
-  of a signing certificate. Review the reason in `controller.log`. Use
-  the same Apple ID and xtool CLI in an interactive terminal if you want
-  to approve it. Download your workflow's artifact, extract `app.ipa`, then
-  run `~/.home-ci/ios/xtool-1.26.0-homeci.1/xtool install --network --udid DEVICE_UDID app.ipa`.
-- **No artifact:** Check the upload step and its name. The latest successful
-  workflow must contain the named artifact. Run the workflow again if the
-  artifact expired.
-- **An app expires:** Free development profiles are short-lived (typically
-  seven days). The controller installs new builds, not periodic re-signs
-  of the same build. Run the workflow again before it expires. Free
-  accounts also have restrictions on the number of apps and App IDs.
+- **No device on Wi-Fi:** Check Finder with the USB cable disconnected.
+  Option 2 checks Wi-Fi and USB separately. If Finder shows the device
+  but home-ci does not, run the xtool command shown in the menu.
+- **xtool setup failed:** Install or update the Apple command-line tools
+  if Swift is missing or too old. Select option 1 again.
+- **Apple login expired:** Select option 1 and sign in again.
+- **Certificate approval required:** The service cannot approve revocation.
+  Review `controller.log`. Extract `app.ipa` from the artifact and run
+  `~/.home-ci/ios/xtool-1.26.0-homeci.1/xtool install --network --udid DEVICE_UDID app.ipa`
+  in your terminal to review the prompt.
+- **No artifact:** Check the selected artifact name and expiry.
 
-The feature needs your device and Apple account for a real test. It is
-experimental until installation from a logged-out Mac is confirmed.
+## Host files
+
+Home-ci checks the pinned xtool source revision and builds
+`1.26.0-homeci.1` locally. The build includes a temporary login fix for
+[xtool issue 538](https://github.com/xtool-org/xtool/issues/538).
+It uses the Mac anisette server at mac-ani.jkcoxson.com. Home-ci reuses the
+installed binary. The home-ci release contains no xtool or Apple SDK files.
+
+The standalone CLI uses [file-based storage](https://github.com/xtool-org/xtool/blob/1.26.0/Sources/XKit/Utilities/KeyValueStorage.swift)
+in `~/.config/xtool/data`. Do not copy this directory to GitHub or the VM.
+The packaged xtool Mac app uses a Keychain that needs a login session.

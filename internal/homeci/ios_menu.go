@@ -4,63 +4,30 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
 
-const iosSetupGuide = `iOS deployment (experimental)
+const iosPairGuide = `## Pair a device
 
-Home-ci installs the latest successful build of a workflow that you choose.
-It runs xtool on this Mac, not in a VM. It signs the app and installs it
-on a paired device over Wi-Fi. A VPN and an app on the device are not needed.
-The Mac must stay awake. The device can need to be unlocked.
+1. Connect the unlocked device by USB.
+2. Select Trust on the device.
+3. In Finder > Locations, select the device.
+4. On General, select Show this [device] when on Wi-Fi. Select Apply.
+5. Disconnect the cable. Keep both devices on the same network.
+6. Make sure the device still shows in Finder > Locations.
 
-1. Select 1, Install xtool and sign in to Apple, in this menu.
-   Home-ci downloads, checks, builds and installs the standalone xtool CLI.
-   It reuses the installed version on later runs. The first build can take
-   several minutes. Do not use sudo or the xtool Mac app.
-   Swift 6.2 or later is necessary. If home-ci reports that the command-line
-   tools are missing, type xcode-select --install and complete the installer.
-   If Swift is too old, update the command-line tools or Xcode first.
-   Then select 1 again.
+## First install
 
-   Use a separate Apple ID for development. A free account is sufficient
-   for basic apps; it has app and signing-expiry limits. xtool's password
-   authentication uses an unofficial Apple API and a third-party anisette
-   service. Do not put your Apple password or signing keys in GitHub.
-   Type the Apple ID, password and 2FA code when asked. Select your team.
-   Select 1 again to sign in if the Apple authentication session expires.
+- On the device, enable Settings > Privacy & Security > Developer Mode.
+  If the option is not available, try to install the app first.
+- If asked, trust the developer in Settings > General > VPN & Device
+  Management.
+- Unlock the device if the installation waits.
 
-2. Connect the iPhone or iPad to this Mac with a USB cable. Unlock it.
-   Select Trust on the device. In Finder, select the device under Locations.
-   On General, select Show this [device] when on Wi-Fi, then Apply.
-   Unplug the cable. Put the device and the Mac on the same local network.
-   On the device, turn on Settings > Privacy & Security > Developer Mode
-   if available. Restart the device and confirm. If the option is absent,
-   try the first development app install, then follow the on-device prompts.
-
-3. Select 2, Add a deployment. Home-ci checks for devices on Wi-Fi.
-   Select your device and the workflow that builds your app.
-
-4. In the workflow that builds the iOS app, upload an IPA with the artifact
-   name that you select here. The ZIP created by upload-artifact must have
-   exactly one file named app.ipa at its top level. The IPA itself must have
-   the usual Payload/app-name.app layout. It can be unsigned. Use your own
-   app, not an encrypted App Store download. The menu prints an example.
-
-5. Push to the branch, or use Run workflow in GitHub Actions on that branch.
-   When the entire workflow succeeds and the host is idle, home-ci deploys
-   it. If necessary, unlock the device. On first install, trust the developer
-   in Settings > General > VPN & Device Management and enable Developer Mode.
-   Check deployment status in this menu and the controller.log file.
-   After the first install, log out of the Mac desktop and run another build
-   to verify deployment from the boot service. This has not yet been tested
-   on a logged-out Mac. Do not turn off the Mac or its network.
-
-   Free development profiles expire (typically after seven days). This
-   feature installs new successful builds; it does not renew an unchanged
-   build. Run the workflow again to renew the app. Apple can ask for a new
-   login or certificate approval. The service never answers those prompts.
+Free development profiles expire after seven days. Run a new build to renew
+the app.
 `
 
 func (m *menu) configureIOS(github *GitHub) error {
@@ -74,9 +41,9 @@ func (m *menu) configureIOS(github *GitHub) error {
 		for _, line := range iosStatusLines(root) {
 			fmt.Fprintln(m.out, line)
 		}
-		fmt.Fprintln(m.out, "\n1. Install xtool and sign in to Apple\n2. Add a deployment\n3. Remove a deployment\n4. Show workflow example\n5. Show one-time setup instructions\n0. Back (h)")
+		fmt.Fprintln(m.out, "\n1. Install xtool and sign in to Apple\n2. Add a deployment\n3. Remove a deployment\n4. Show workflow example\n5. Pair a device\n0. Back (h)")
 		if len(rules) == 0 && !exists(iosBinary(root)) {
-			fmt.Fprintln(m.out, "Start with 1. The standalone xtool CLI is not installed.")
+			fmt.Fprintln(m.out, "Select 1 to install xtool.")
 		}
 		choice, err := m.selectKey()
 		if err != nil {
@@ -86,7 +53,7 @@ func (m *menu) configureIOS(github *GitHub) error {
 		case "0", "h", "":
 			return nil
 		case "1":
-			if err := m.setupIOS(); err != nil {
+			if err := m.setupIOS(rules); err != nil {
 				if errors.Is(err, errEndOfInput) {
 					return err
 				}
@@ -96,7 +63,7 @@ func (m *menu) configureIOS(github *GitHub) error {
 				return err
 			}
 		case "5":
-			fmt.Fprint(m.out, iosSetupGuide)
+			fmt.Fprint(m.out, iosPairGuide)
 			if err := m.pause(); err != nil {
 				return err
 			}
@@ -173,11 +140,11 @@ func (m *menu) configureIOS(github *GitHub) error {
 	}
 }
 
-func (m *menu) setupIOS() error {
+func (m *menu) setupIOS(rules []IOSDeployment) error {
 	b := hostXToolBuild()
 	binary := iosBinary(m.ctl.Root)
 	if !b.installed(binary) {
-		fmt.Fprintln(m.out, wrap("Home-ci will download and build the standalone xtool "+xtoolVersion+" CLI on this Mac. The build can take several minutes. It does not install the xtool Mac app or change your VM images."))
+		fmt.Fprintln(m.out, wrap("Home-ci builds xtool "+xtoolVersion+" on this Mac. Allow several minutes."))
 		confirm, err := m.yes("Build and install xtool now?")
 		if err != nil || !confirm {
 			return err
@@ -187,24 +154,83 @@ func (m *menu) setupIOS() error {
 		}
 	}
 	fmt.Fprintln(m.out, "xtool "+xtoolVersion+" is installed.")
-	fmt.Fprintln(m.out, wrap("Use a separate Apple ID for development. xtool uses an unofficial Apple API and a third-party anisette service. Enter your credentials and two-factor code when xtool asks. Select your development team. If you are already signed in, you can skip this step."))
+	fmt.Fprintln(m.out, wrap("Use a separate Apple ID. xtool uses an unofficial Apple API and a third-party anisette service."))
 	confirm, err := m.yes("Sign in to Apple now?")
-	if err != nil {
+	if err != nil || !confirm {
 		return err
 	}
-	if confirm {
-		fmt.Fprintln(m.out, "Checking Apple authentication (up to one minute)...")
-		// Provisioning needs no password. Detect a stalled service before
-		// asking for credentials, and never print the generated headers.
-		if _, err := runTool(time.Minute, nil, nil, binary, "ds", "anisette"); err != nil {
-			return fmt.Errorf("Apple authentication setup failed: %w", err)
+	fmt.Fprintln(m.out, "\nChecking Apple authentication (up to one minute)...")
+	// Provisioning needs no password. Detect a stalled service before
+	// asking for credentials, and never print the generated headers.
+	if _, err := runTool(time.Minute, nil, nil, binary, "ds", "anisette"); err != nil {
+		return fmt.Errorf("Apple authentication setup failed: %w", err)
+	}
+	if err := run(binary, "auth", "login", "--mode", "password"); err != nil {
+		return err
+	}
+	if len(rules) == 0 {
+		fmt.Fprintln(m.out, "\n"+nextText([]string{
+			"Pair the device with this Mac (option 5).",
+			"Select 2. Add a deployment.",
+		}))
+	} else {
+		fmt.Fprintln(m.out, "\nDeployments resume when the controller is idle.")
+	}
+	return nil
+}
+
+func (m *menu) findIOSDevices(binary string, wait time.Duration) ([]iosDevice, error) {
+	for {
+		fmt.Fprintln(m.out, "\nSearching for Wi-Fi devices...")
+		devices, err := waitIOSDevices(binary, wait)
+		if err != nil || len(devices) > 0 {
+			return devices, err
 		}
-		if err := run(binary, "auth", "login", "--mode", "password"); err != nil {
-			return err
+
+		fmt.Fprintln(m.out, "\n"+section("No device on Wi-Fi")+"\n")
+		usb, err := listIOSDevices(binary, "--usb")
+		switch {
+		case err != nil:
+			fmt.Fprintln(m.out, "USB check: "+err.Error())
+		case len(usb) == 0:
+			fmt.Fprintln(m.out, "USB: No device found.")
+			fmt.Fprintln(m.out, "Connect the unlocked device. Select Trust if asked.")
+		default:
+			fmt.Fprintln(m.out, "USB devices:")
+			for _, device := range usb {
+				fmt.Fprintln(m.out, "- "+device.name)
+			}
+		}
+
+		fmt.Fprintln(m.out, "\n"+items(true,
+			"In Finder > Locations, select the device.",
+			"On General, select Show this [device] when on Wi-Fi. Select Apply.",
+			"Disconnect USB. Make sure the unlocked device still shows in Finder.",
+		))
+		fmt.Fprintln(m.out, "\nIf Finder shows the device, but home-ci does not, run:")
+		fmt.Fprintf(m.out, "  %q devices --network\n\n", binary)
+		retry, err := m.yes("Search again?")
+		if err != nil || !retry {
+			return nil, err
 		}
 	}
-	fmt.Fprint(m.out, iosSetupGuide)
-	return nil
+}
+
+func (m *menu) chooseIOSWorkflow(github *GitHub, repo string) (string, error) {
+	workflows, err := github.iosWorkflows(repo)
+	if err != nil {
+		return "", err
+	}
+	const manual = "Enter a new workflow filename"
+	fmt.Fprintln(m.out, "\nSelect a workflow:")
+	chosen, err := m.choose(append(workflows, manual), false)
+	if err != nil || len(chosen) == 0 {
+		return "", err
+	}
+	if chosen[0] == manual {
+		return m.input("Workflow filename (Enter to cancel): ")
+	}
+	return chosen[0], nil
 }
 
 func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
@@ -220,36 +246,38 @@ func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
 	if err != nil || !strings.Contains(out, "Logged in.") {
 		return fmt.Errorf("select 1 to sign in to Apple")
 	}
-	out, err = runTool(30*time.Second, nil, nil, binary, "devices", "--network", "--no-wait")
-	if err != nil {
+	devices, err := m.findIOSDevices(binary, 15*time.Second)
+	if err != nil || len(devices) == 0 {
 		return err
 	}
-	devices := map[string]string{}
-	var names []string
-	for _, line := range strings.Split(out, "\n") {
-		_, id, ok := strings.Cut(line, "]: ")
-		id = strings.TrimSpace(id)
-		if ok && iosUDIDPattern.MatchString(id) {
-			name := strings.TrimSpace(line)
-			if _, duplicate := devices[name]; !duplicate {
-				names = append(names, name)
-				devices[name] = id
-			}
-		}
-	}
-	if len(names) == 0 {
-		return fmt.Errorf("no devices on Wi-Fi; unlock the device and follow step 2 in the instructions (option 5)")
+	names := make([]string, len(devices))
+	for i, device := range devices {
+		names[i] = device.name
 	}
 	fmt.Fprintln(m.out, "Select the device to deploy to:")
 	chosen, err := m.choose(names, false)
 	if err != nil || len(chosen) == 0 {
 		return err
 	}
-	rule := IOSDeployment{UDID: devices[chosen[0]]}
-	if rule.Repo, err = m.input("Repository (OWNER/NAME; Enter to cancel): "); err != nil || rule.Repo == "" {
+	var rule IOSDeployment
+	for _, device := range devices {
+		if device.name == chosen[0] {
+			rule.UDID = device.udid
+			break
+		}
+	}
+	fmt.Fprintln(m.out, "\nSelect a repository:")
+	repos := github.Repositories()
+	if len(repos) == 0 {
+		return fmt.Errorf("no served repositories found. Check Configuration > GitHub connection")
+	}
+	slices.Sort(repos)
+	chosen, err = m.choose(slices.Compact(repos), false)
+	if err != nil || len(chosen) == 0 {
 		return err
 	}
-	if rule.Workflow, err = m.input("Workflow filename, for example ios.yml (Enter to cancel): "); err != nil || rule.Workflow == "" {
+	rule.Repo = chosen[0]
+	if rule.Workflow, err = m.chooseIOSWorkflow(github, rule.Repo); err != nil || rule.Workflow == "" {
 		return err
 	}
 	if rule.Branch, err = m.input("Trusted branch [main]: "); err != nil {
@@ -273,7 +301,7 @@ func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
 		}
 	}
 	fmt.Fprintln(m.out, "\n"+rule.description())
-	fmt.Fprintln(m.out, wrap("Only select a workflow and branch whose code you trust. The latest successful push or manually run workflow, including a previous run, will install an app on your device. The VM has no access to your Apple credentials."))
+	fmt.Fprintln(m.out, wrap("Select only code you trust. The next idle poll can deploy an earlier successful run."))
 	confirm, err := m.yes("Enable automatic deployment?")
 	if err != nil || !confirm {
 		return err
@@ -281,16 +309,21 @@ func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
 	if err := saveJSON(filepath.Join(root, iosRulesFile), append(rules, rule)); err != nil {
 		return err
 	}
-	fmt.Fprintln(m.out, "\nDeployment enabled. The controller reads it on its next idle poll. Make sure it is running.")
-	fmt.Fprintln(m.out, iosWorkflowExample(rule.Artifact))
-	fmt.Fprintln(m.out, wrap("Push to the chosen branch or run the workflow there. Read deployment status under Status and logs. If installation fails, follow the message and read controller.log. No image rebuild is necessary."))
+	fmt.Fprintln(m.out, "\n"+section("Deployment enabled")+"\n")
+	fmt.Fprintln(m.out, items(false,
+		"The next idle poll checks the latest successful workflow.",
+		"Artifact "+rule.Artifact+": upload only app.ipa. Select 4 for an example.",
+		"On first install, enable Developer Mode and trust the developer if asked (option 5).",
+	))
 	return nil
 }
 
 func iosWorkflowExample(artifact string) string {
-	return `In the workflow, add these steps after the iOS build. Replace APP_PATH with
-the actual path of the device .app produced by your build. Build for
-iphoneos (not iphonesimulator). Do not sign in to Apple inside the VM.
+	return `## Workflow example
+
+Build for iphoneos, not the simulator. The Mac host signs the app.
+If the build already makes an IPA, upload it as app.ipa.
+Otherwise, set APP_PATH to the device .app and add these steps:
 
       - name: Package iOS app
         env:
@@ -308,8 +341,6 @@ iphoneos (not iphonesimulator). Do not sign in to Apple inside the VM.
           if-no-files-found: error
           compression-level: 0
 
-Use the home-ci-macos-arm64 runner. The workflow must trigger on push or
-workflow_dispatch for the branch you selected. If your build already makes
-an IPA, copy it to app.ipa instead of running the Package step.
+Use push or workflow_dispatch on the selected branch.
 `
 }

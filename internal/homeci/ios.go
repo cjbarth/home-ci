@@ -146,18 +146,59 @@ type iosInstaller interface {
 
 type xtoolInstaller struct{ Binary string }
 
+type iosDevice struct {
+	name string
+	udid string
+}
+
+// xtool 1.26 prints one "name [connection type]: UDID" line per device.
+func listIOSDevices(binary, connection string) ([]iosDevice, error) {
+	out, err := runTool(30*time.Second, nil, nil, binary, "devices", connection, "--no-wait")
+	if err != nil {
+		return nil, err
+	}
+	var devices []iosDevice
+	seen := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		_, id, found := strings.Cut(line, "]: ")
+		id = strings.TrimSpace(id)
+		if found && iosUDIDPattern.MatchString(id) {
+			key := strings.ToLower(id)
+			if !seen[key] {
+				seen[key] = true
+				devices = append(devices, iosDevice{name: line, udid: id})
+			}
+		}
+	}
+	if len(devices) == 0 && strings.TrimSpace(out) != "" {
+		return nil, fmt.Errorf("xtool returned an unrecognized device list: %q", strings.TrimSpace(out))
+	}
+	return devices, nil
+}
+
+func waitIOSDevices(binary string, wait time.Duration) ([]iosDevice, error) {
+	until := time.Now().Add(wait)
+	for {
+		devices, err := listIOSDevices(binary, "--network")
+		if err != nil || len(devices) > 0 || !time.Now().Before(until) {
+			return devices, err
+		}
+		time.Sleep(min(time.Second, time.Until(until)))
+	}
+}
+
 func (x xtoolInstaller) Ready(udid string) error {
-	out, err := runTool(30*time.Second, nil, nil, x.Binary, "devices", "--network", "--no-wait")
+	devices, err := listIOSDevices(x.Binary, "--network")
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(out, "\n") {
-		_, id, found := strings.Cut(line, "]: ")
-		if found && strings.EqualFold(strings.TrimSpace(id), udid) {
+	for _, device := range devices {
+		if strings.EqualFold(device.udid, udid) {
 			return nil
 		}
 	}
-	return fmt.Errorf("device %s is not on Wi-Fi; unlock it, and check the pairing", udid)
+	return fmt.Errorf("device %s is not visible on Wi-Fi; unlock it and check Finder", udid)
 }
 
 func (x xtoolInstaller) Install(udid, ipa string) error {

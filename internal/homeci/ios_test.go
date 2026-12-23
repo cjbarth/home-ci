@@ -2,6 +2,7 @@ package homeci
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"fmt"
@@ -226,9 +227,9 @@ func TestIOSDeploymentRetriesAndRemembersAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestIOSSetupInstructionsUseStandaloneCLI(t *testing.T) {
-	for _, fragment := range []string{"Install xtool and sign in to Apple", "downloads, checks, builds and installs", "Home-ci checks for devices on Wi-Fi", "log out of the Mac desktop", "Developer Mode"} {
-		if !strings.Contains(iosSetupGuide, fragment) {
+func TestIOSPairInstructions(t *testing.T) {
+	for _, fragment := range []string{"Trust", "Finder > Locations", "when on Wi-Fi", "Developer Mode"} {
+		if !strings.Contains(iosPairGuide, fragment) {
 			t.Errorf("missing %q", fragment)
 		}
 	}
@@ -258,11 +259,137 @@ func TestIOSSetupStopsBeforePasswordWhenAnisetteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, out := keyMenu(t, &Controller{Root: root}, "y")
-	err := m.setupIOS()
+	err := m.setupIOS(nil)
 	if err == nil || !strings.Contains(err.Error(), "server failed") || strings.Contains(err.Error(), "private headers") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if exists(binary+".login") || strings.Contains(out.String(), "private headers") {
 		t.Fatal("password login ran or anisette headers were printed")
+	}
+}
+
+func fakeIOSXTool(t *testing.T, script string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Mac host setup")
+	}
+	root := t.TempDir()
+	binary := iosBinary(root)
+	if err := os.MkdirAll(filepath.Dir(binary), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestIOSLoginShowsOnlyNextAction(t *testing.T) {
+	root := fakeIOSXTool(t, `case "$1 $2" in
+"--version ") echo 'xtool `+xtoolVersion+`';;
+"ds anisette") echo 'private headers';;
+"auth login") exit 0;;
+*) exit 1;;
+esac
+`)
+	for _, tc := range []struct {
+		rules []IOSDeployment
+		want  string
+	}{
+		{nil, "Select 2. Add a deployment."},
+		{[]IOSDeployment{testIOSRule}, "Deployments resume when the controller is idle."},
+	} {
+		m, out := keyMenu(t, &Controller{Root: root}, "y")
+		if err := m.setupIOS(tc.rules); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), "Developer Mode") || strings.Contains(out.String(), "private headers") {
+			t.Fatalf("unexpected login output: %s", out.String())
+		}
+	}
+}
+
+func TestIOSDiscoveryRetriesAndShowsUSB(t *testing.T) {
+	root := fakeIOSXTool(t, `case "$1 $2 $3" in
+"devices --network --no-wait")
+	if [ -f "$0.scanned" ]; then echo 'iPad [network]: `+testIOSRule.UDID+`'; else touch "$0.scanned"; fi;;
+"devices --usb --no-wait") echo 'iPad [usb]: `+testIOSRule.UDID+`';;
+*) exit 1;;
+esac
+`)
+	m, out := keyMenu(t, &Controller{Root: root}, "y")
+	got, err := m.findIOSDevices(iosBinary(root), 0)
+	if err != nil || len(got) != 1 || got[0].udid != testIOSRule.UDID {
+		t.Fatalf("devices = %v, err = %v", got, err)
+	}
+	for _, frag := range []string{"No device on Wi-Fi", "iPad [usb]", "still shows in Finder", "Search again?"} {
+		if !strings.Contains(out.String(), frag) {
+			t.Fatalf("missing %q: %s", frag, out.String())
+		}
+	}
+}
+
+func TestIOSDiscoveryWaitsForNetwork(t *testing.T) {
+	root := fakeIOSXTool(t, `if [ -f "$0.scanned" ]; then echo 'iPad [network]: `+testIOSRule.UDID+`'; else touch "$0.scanned"; fi
+`)
+	got, err := waitIOSDevices(iosBinary(root), 2*time.Second)
+	if err != nil || len(got) != 1 || got[0].udid != testIOSRule.UDID {
+		t.Fatalf("devices = %v, err = %v", got, err)
+	}
+}
+
+func TestIOSDiscoveryReportsUnexpectedOutput(t *testing.T) {
+	root := fakeIOSXTool(t, "echo 'unexpected device format'\n")
+	_, err := listIOSDevices(iosBinary(root), "--network")
+	if err == nil || !strings.Contains(err.Error(), "unexpected device format") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestIOSAddDeploymentShowsOnlyNextAction(t *testing.T) {
+	root := fakeIOSXTool(t, `case "$1 $2" in
+"--version ") echo 'xtool `+xtoolVersion+`';;
+"auth status") echo 'Logged in.';;
+"devices --network") echo 'iPad [network]: `+testIOSRule.UDID+`';;
+*) exit 1;;
+esac
+`)
+	m, out := keyMenu(t, &Controller{Root: root}, "111y")
+	m.in = bufio.NewReader(strings.NewReader("\n\n"))
+	routes := iosRunRoutes(array{}, array{}, true)
+	routes["GET /repos/octo/app/actions/workflows?per_page=100&page=1"] = route(answer{200, object{"workflows": array{
+		object{"path": ".github/workflows/ios.yml"},
+		object{"path": ".github/workflows/other.yml"},
+		object{"path": "invalid.yml"},
+	}}, nil})
+	routes["GET /installation/repositories?per_page=100&page=1"] = route(answer{200, object{"repositories": array{
+		object{"full_name": "octo/zzz", "private": true},
+		object{"full_name": "octo/app", "private": true},
+		object{"full_name": "octo/public", "private": false},
+		object{"full_name": "octo/archived", "private": true, "archived": true},
+	}}, nil})
+	g, _ := newTestGitHub(t, routes, nil, nil)
+	if err := m.addIOSDeployment(g, nil); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := readIOSRules(root)
+	if err != nil || len(rules) != 1 || rules[0] != testIOSRule {
+		t.Fatalf("rules = %v, err = %v", rules, err)
+	}
+	if !strings.Contains(out.String(), "Deployment enabled") || !strings.Contains(out.String(), "1. octo/app") || !strings.Contains(out.String(), "1. ios.yml") ||
+		strings.Contains(out.String(), "actions/upload-artifact") || strings.Contains(out.String(), "octo/public") || strings.Contains(out.String(), "octo/archived") || strings.Contains(out.String(), "invalid.yml") {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+}
+
+func TestIOSChooseNewWorkflow(t *testing.T) {
+	routes := iosRunRoutes(array{}, array{}, true)
+	routes["GET /repos/octo/app/actions/workflows?per_page=100&page=1"] = route(answer{200, object{"workflows": array{}}, nil})
+	g, _ := newTestGitHub(t, routes, nil, nil)
+	m, _ := keyMenu(t, &Controller{Root: t.TempDir()}, "1")
+	m.in = bufio.NewReader(strings.NewReader("new.yml\n"))
+	got, err := m.chooseIOSWorkflow(g, testIOSRule.Repo)
+	if err != nil || got != "new.yml" {
+		t.Fatalf("workflow = %q, err = %v", got, err)
 	}
 }
