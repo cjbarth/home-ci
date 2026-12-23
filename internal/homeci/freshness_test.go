@@ -65,7 +65,7 @@ func TestChangedSourceIsDue(t *testing.T) {
 
 func TestRotationDueWithoutNetwork(t *testing.T) {
 	f := newFreshnessTest(t)
-	f.now = isoDay(2027, 5, 1)
+	f.now = isoDay(2027, 5, 1) + 3600
 	upstreamOf = func(string) (Record, error) { t.Fatal("asked upstream"); return nil, nil }
 	if row := f.inspect(false); !row.Due {
 		t.Fatalf("row %+v", row)
@@ -84,7 +84,7 @@ func TestISOYearBoundaryAndMissedWeek(t *testing.T) {
 	if utc.due("ubuntu-x64", f.record, january) {
 		t.Fatal("due in January")
 	}
-	if !utc.due("ubuntu-x64", f.record, isoDay(2027, 6, 1)) {
+	if !utc.due("ubuntu-x64", f.record, isoDay(2027, 6, 1)+3600) {
 		t.Fatal("not due in February")
 	}
 }
@@ -93,13 +93,13 @@ func TestAHostsScheduleShiftsTheWeekAndPicksTheNight(t *testing.T) {
 	// ubuntu-x64 has slot 0; shifted by 1 it is rebuilt in weeks 46 and 51 of
 	// 2026, then in week 1 of 2027 (2026 has 53 weeks), from Wednesday.
 	s, at := Schedule{Week: 1, Night: 2, Zone: time.UTC}, func(t float64) time.Time { return time.Unix(int64(t), 0) }
-	if got := s.since("ubuntu-x64", isoDay(2026, 51, 5)); !got.Equal(at(isoDay(2026, 51, 3))) {
+	if got := s.since("ubuntu-x64", isoDay(2026, 51, 5)); !got.Equal(at(isoDay(2026, 51, 3) + 3600)) {
 		t.Fatalf("since on Friday of week 51: %s", got)
 	}
-	if got := s.since("ubuntu-x64", isoDay(2026, 51, 2)); !got.Equal(at(isoDay(2026, 46, 3))) {
+	if got := s.since("ubuntu-x64", isoDay(2026, 51, 2)); !got.Equal(at(isoDay(2026, 46, 3) + 3600)) {
 		t.Fatalf("since on Tuesday of week 51: %s", got)
 	}
-	if got := s.next("ubuntu-x64", isoDay(2026, 51, 2)); !got.Equal(at(isoDay(2026, 51, 3))) {
+	if got := s.next("ubuntu-x64", isoDay(2026, 51, 2)); !got.Equal(at(isoDay(2026, 51, 3) + 3600)) {
 		t.Fatalf("next on Tuesday of week 51: %s", got)
 	}
 	built := Record{"built_at": isoDay(2026, 51, 4)}
@@ -114,7 +114,7 @@ func TestAHostsScheduleShiftsTheWeekAndPicksTheNight(t *testing.T) {
 
 func TestScheduleUsesTheHostsLocalWeek(t *testing.T) {
 	zone := time.FixedZone("UTC+10", 10*60*60)
-	night := time.Date(2026, 12, 7, 0, 0, 0, 0, zone) // ISO week 50
+	night := time.Date(2026, 12, 7, 1, 0, 0, 0, zone) // ISO week 50
 	s := Schedule{Zone: zone}
 	now := float64(night.Add(2 * time.Hour).Unix())
 	if !s.since("ubuntu-x64", now).Equal(night) || !s.due("ubuntu-x64", Record{"built_at": float64(night.Add(-time.Hour).Unix())}, now) {

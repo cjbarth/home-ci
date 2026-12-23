@@ -95,9 +95,9 @@ operation before home-ci waits for the current job. It copies the program
 to the state folder and starts the controller again. If installation fails,
 home-ci tries to start the controller. Run `start` if it cannot restart.
 
-A release that
-changes how a base is built makes that base due: it is rebuilt in the next
-maintenance hours (README.md, Automatic base maintenance).
+A release can change how a base is built. Check for updates shows this
+as Configuration changed. The image uses the new recipe at its next
+scheduled rebuild, or when you rebuild it manually.
 
 ## The setup action
 

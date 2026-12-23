@@ -28,6 +28,9 @@ The job waits for a host that serves its label. Do these checks:
   ([Security](security.md)).
 - **Host.** The host must have the image, and home-ci must run. A host that
   is off or asleep serves no job.
+- **Rebuild.** Jobs wait while a due image rebuilds. If a rebuild fails,
+  check the image status and logs. The controller retries after 6 hours.
+  Other images can serve jobs between rebuild attempts.
 - **Fork.** A pull request from a fork does not run. While it waits, no job
   of that label in that repository gets a runner. Cancel that run.
 

@@ -98,6 +98,37 @@ func TestDetailedStatusHasSpaceAfterSelectionAndBeforePause(t *testing.T) {
 	}
 }
 
+func TestImageToolDetailsListsOnlySelectedImagesNextBake(t *testing.T) {
+	ctl := guideTest(t, nil, nil)
+	must(t, saveJSON(ctl.ToolsFile, map[string]map[string]toolEntry{
+		"ubuntu-x64": {
+			"rust@1.100.1":             {Install: `rust[targets="x86_64-unknown-linux-gnu"]@1.100.1`},
+			"package apt:libgtk-3-dev": {Install: "package apt:libgtk-3-dev"},
+		},
+		"windows-x64": {"node@26.0.0": {Install: "node@26.0.0"}},
+	}))
+	m, out := keyMenu(t, ctl, "31 hh")
+	must(t, m.diagnostics())
+	for _, want := range []string{"3. Image tools and packages", "ubuntu-x64 (2 recorded items)",
+		"windows-x64 (1 recorded item)", "## ubuntu-x64 — next rebuild", "### Tools (1)",
+		`rust[targets="x86_64-unknown-linux-gnu"]@1.100.1`, "### System packages (1)", "- apt:libgtk-3-dev"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q: %s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "node@26.0.0") {
+		t.Fatal("showed tools of another image")
+	}
+}
+
+func TestImageToolDetailsEmptyInventory(t *testing.T) {
+	m, out := keyMenu(t, guideTest(t, nil, nil), "1 h")
+	must(t, m.imageTools())
+	if strings.Count(out.String(), "None recorded.") != 2 {
+		t.Fatal(out.String())
+	}
+}
+
 func TestUpdateMenuSwitchesChannelsAndReopens(t *testing.T) {
 	releaseServer(t, map[string]string{"latest": "v1.0.0", "tags/edge": edgeTag})
 	saved, savedVersion := launch, Version

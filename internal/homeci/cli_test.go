@@ -151,7 +151,7 @@ func TestConfigureGitHubNeedsAnAppWhenTheHostHasNone(t *testing.T) {
 
 func TestGitHubConfigurationHoldsAndReleasesControllerLock(t *testing.T) {
 	c := newControllerTest(t)
-	ctl := c.make(newFakeBackend(0), &fakeGitHub{}, 14)
+	ctl := c.make(newFakeBackend(0), &fakeGitHub{})
 	savedState := serviceState
 	serviceState = func() string { return "Ready" }
 	t.Cleanup(func() { serviceState = savedState })
@@ -172,7 +172,7 @@ func TestGitHubConfigurationHoldsAndReleasesControllerLock(t *testing.T) {
 
 func TestGitHubConfigurationKeepsOldAppWhileJobNeedsRecovery(t *testing.T) {
 	c := newControllerTest(t)
-	ctl := c.make(newFakeBackend(0), &fakeGitHub{busy: true}, 14)
+	ctl := c.make(newFakeBackend(0), &fakeGitHub{busy: true})
 	savedState := serviceState
 	serviceState = func() string { return "Ready" }
 	t.Cleanup(func() { serviceState = savedState })
@@ -332,7 +332,7 @@ func guideTest(t *testing.T, records map[string]Record, extra map[string][]strin
 	root := t.TempDir()
 	labels, err := Labels(extra)
 	must(t, err)
-	ctl, err := NewController(root, nil, map[string]Backend{"linux": newFakeBackend(1)}, labels, nil, nil)
+	ctl, err := NewController(root, nil, map[string]Backend{"hyperv": newFakeBackend(1)}, labels, nil, nil)
 	must(t, err)
 	if records != nil {
 		must(t, saveJSON(ctl.BasesFile, records))
@@ -346,7 +346,7 @@ func TestTheStepsLeadFromNothingToReady(t *testing.T) {
 	if len(nothing) != 2 || !strings.Contains(nothing[0], "create-app") || !strings.Contains(nothing[1], "choose 1 (Manage images)") {
 		t.Fatalf("steps %q", nothing)
 	}
-	images := guideTest(t, map[string]Record{"ubuntu-x64": {"name": "hc-base-ubuntu-x64-1", "os": "linux"}}, nil)
+	images := guideTest(t, map[string]Record{"ubuntu-x64": {"name": "hc-base-ubuntu-x64-1", "os": "linux", "built_at": float64(time.Now().Unix())}}, nil)
 	for state, want := range map[string]string{"Ready": "start", "Not installed": "start"} {
 		if steps := nextSteps(images, github, state); !strings.Contains(steps[0], want) {
 			t.Fatalf("%s: %q", state, steps)
@@ -373,7 +373,7 @@ func TestStatusReadsAsText(t *testing.T) {
 		"0.1.0", "0.1.0", 12.34)
 	for _, want := range []string{"# home-ci 0.1.0\n\n- Controller:", "GitHub: App 1, serving octo", "| ubuntu-x64     | unknown",
 		"the next refresh bakes in 1 recorded tool or package", "| windows-x64    | Not built",
-		"\n\n## Custom runner labels\n\n- ci -> ubuntu-x64", "Free space: 12.3 GiB", "\n\n## Rebuild schedule\n\n", "\n\n## Storage\n\n", "\n\n## Next\n\n- Ready."} {
+		"\n\n## Custom runner labels\n\n- ci -> ubuntu-x64", "Free space: 12.3 GiB", "\n\n## Rebuild schedule\n\n", "\n\n## Storage\n\n", "\n\n## Next\n\n- Rebuild due:"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("no %q in\n%s", want, text)
 		}

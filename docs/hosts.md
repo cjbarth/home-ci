@@ -71,7 +71,8 @@ your own computer with `create-app`. On Linux, download
   and confirm. The current job ends first. To start home-ci again, press
   **2**, then **1**, and confirm. GitHub cancels a job that waits for 24 hours.
 - The screen can turn off. The computer must not sleep.
-- A rebuild of an image uses the computer for hours. Rebuilds start at night
+- A rebuild of an image uses the computer for hours. A due rebuild starts
+  after the current job, even if the host is busy at night
   ([Images](images.md#rebuilds)).
 
 ## Settings

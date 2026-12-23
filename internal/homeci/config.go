@@ -56,10 +56,6 @@ const (
 	IdleSeconds = 15 * 60
 )
 
-// MaintenanceHour reports whether a due rebuild may start in this host-local
-// hour, when the host has no queued job: a rebuild holds the host for hours.
-func MaintenanceHour(hour int) bool { return hour >= 1 && hour < 6 }
-
 // Labels returns each runner label and the images that can run its jobs,
 // preferred first. Every image has its own label. The settings' "labels" add
 // more, for example {"ci": ["ubuntu-x64", "ubuntu-arm64"]} for a job that

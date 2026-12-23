@@ -235,6 +235,9 @@ func (m *menu) loop() error {
 		if err != nil {
 			return err
 		}
+		if err := ctl.reloadSchedule(); err != nil {
+			return err
+		}
 		state := serviceState()
 		free, err := freeGiB(ctl.Root)
 		if err != nil {
@@ -334,7 +337,7 @@ func (m *menu) images() error {
 		}
 		fmt.Fprintln(m.out, "\n"+section("Manage images")+"\n")
 		showImages(m.out, rows)
-		fmt.Fprintf(m.out, "\nAutomatic rebuilds: %s, 01:00-06:00 local time.\n", weekdays[m.ctl.Schedule.Night])
+		fmt.Fprintf(m.out, "\nAutomatic rebuilds: %s, 01:00 local time. Due rebuilds go before new jobs.\n", weekdays[m.ctl.Schedule.Night])
 		fmt.Fprintln(m.out, "\n1. Build missing images\n2. Check for updates\n3. Build or rebuild selected images\n4. Rebuild schedule\n0. Back (h)")
 		choice, err := m.selectKey()
 		if err != nil {
@@ -472,7 +475,7 @@ func (m *menu) rebuildSchedule() error {
 			if err := m.ctl.saveSchedule(proposed); err != nil {
 				return err
 			}
-			fmt.Fprintln(m.out, "Schedule saved. The controller uses it at its next maintenance check.")
+			fmt.Fprintln(m.out, "Schedule saved. The controller uses it before its next job or rebuild.")
 			if err := m.pause(); err != nil {
 				return err
 			}
@@ -572,9 +575,58 @@ func (m *menu) appDeployments() error {
 	return m.configureIOS(githubFor(settings))
 }
 
+func (m *menu) imageTools() error {
+	for {
+		all, err := m.ctl.Tools()
+		if err != nil {
+			return err
+		}
+		var choices []string
+		ids := map[string]string{}
+		for _, id := range hostBases() {
+			choice := fmt.Sprintf("%s (%s)", id, count(len(all[id]), "recorded item", ""))
+			choices = append(choices, choice)
+			ids[choice] = id
+		}
+		fmt.Fprintln(m.out, "\n"+section("Image tools and packages")+"\n")
+		fmt.Fprintln(m.out, "Select an image to see what its next rebuild installs.")
+		fmt.Fprintln(m.out)
+		chosen, err := m.choose(choices, false)
+		if err != nil || len(chosen) == 0 {
+			return err
+		}
+		id := ids[chosen[0]]
+		var tools, packages []string
+		for _, key := range sortedKeys(all[id]) {
+			install := all[id][key].Install
+			if pkg, ok := strings.CutPrefix(install, "package "); ok {
+				packages = append(packages, pkg)
+			} else {
+				tools = append(tools, install)
+			}
+		}
+		fmt.Fprintln(m.out, section(id+" — next rebuild"))
+		for _, group := range []struct {
+			title  string
+			values []string
+		}{{"Tools", tools}, {"System packages", packages}} {
+			fmt.Fprintf(m.out, "\n### %s (%d)\n\n", group.title, len(group.values))
+			if len(group.values) == 0 {
+				fmt.Fprintln(m.out, "None recorded.")
+			} else {
+				fmt.Fprintln(m.out, items(false, group.values...))
+			}
+		}
+		fmt.Fprintln(m.out, "\n"+wrap("This list comes from job logs. It does not include the operating system, standard image tools, or custom setup scripts."))
+		if err := m.pause(); err != nil {
+			return err
+		}
+	}
+}
+
 func (m *menu) diagnostics() error {
 	for {
-		fmt.Fprintln(m.out, "\n"+section("Status and logs")+"\n\n1. Detailed host status\n2. View logs\n0. Back (h)")
+		fmt.Fprintln(m.out, "\n"+section("Status and logs")+"\n\n1. Detailed host status\n2. View logs\n3. Image tools and packages\n0. Back (h)")
 		choice, err := m.selectKey()
 		if err != nil {
 			return err
@@ -597,6 +649,11 @@ func (m *menu) diagnostics() error {
 			fmt.Fprintln(m.out, statusText(m.ctl, settings, serviceState(), version(), installedVersion(m.ctl.Root), free))
 		case "2":
 			if err := m.logs(); err != nil {
+				return err
+			}
+			continue
+		case "3":
+			if err := m.imageTools(); err != nil {
 				return err
 			}
 			continue

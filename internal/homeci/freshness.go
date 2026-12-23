@@ -64,9 +64,9 @@ func weekSlot(monday time.Time) int {
 }
 
 // Schedule is when a host rebuilds its images. Each image has its own week of
-// every RefreshSlots, shifted by Week on this host. The rebuild is due from the
-// start of weekday Night of that week (0 is Monday) and starts in the first
-// maintenance hours after it. install picks both at random, so that hosts that
+// every RefreshSlots, shifted by Week on this host. The rebuild is due from
+// 01:00 local time on weekday Night (0 is Monday) and stays due until rebuilt.
+// install picks both at random, so that hosts that
 // serve the same image rebuild it at different times.
 type Schedule struct {
 	Week, Night int
@@ -83,7 +83,7 @@ func (s Schedule) zone() *time.Location {
 }
 
 func (s Schedule) night(monday time.Time) time.Time {
-	return time.Date(monday.Year(), monday.Month(), monday.Day()+s.Night, 0, 0, 0, 0, s.zone())
+	return time.Date(monday.Year(), monday.Month(), monday.Day()+s.Night, 1, 0, 0, 0, s.zone())
 }
 
 func (s Schedule) slot(baseID string) int { return (Bases[baseID].RefreshSlot + s.Week) % RefreshSlots }
@@ -190,7 +190,7 @@ func inspect(ctl *Controller, online bool) ([]ImageStatus, error) {
 		var notes []string
 		due := ctl.Schedule.due(baseID, record, now)
 		if due {
-			notes = append(notes, "Scheduled rebuild due")
+			notes = append(notes, "Scheduled rebuild due; jobs paused")
 		}
 		if retry := num(record, "refresh_retry_after"); retry > now {
 			notes = append(notes, "Automatic retry after "+time.Unix(int64(retry), 0).UTC().Format("2006-01-02 15:04")+" UTC")

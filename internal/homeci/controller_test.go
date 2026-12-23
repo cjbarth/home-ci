@@ -104,6 +104,7 @@ type fakeGitHub struct {
 	logRepos  []string
 	queueErr  error
 	jitLabels []string
+	onQueue   func()
 }
 
 func (g *fakeGitHub) LatestRunner(repo, osName, arch string) (Runner, error) {
@@ -121,6 +122,9 @@ func (g *fakeGitHub) RetireIdle(repo string, runnerID int64) (bool, error) {
 }
 
 func (g *fakeGitHub) QueuedJobs(known map[string]bool) []Job {
+	if g.onQueue != nil {
+		g.onQueue()
+	}
 	var jobs []Job
 	for _, job := range g.queued {
 		if known[job.Label] {
@@ -169,21 +173,21 @@ func newControllerTest(t *testing.T) *controllerTest {
 	return test
 }
 
-func (c *controllerTest) controller(root string, backends map[string]Backend, gh Hub, hour int) *Controller {
+func (c *controllerTest) controller(root string, backends map[string]Backend, gh Hub) *Controller {
 	ctl, err := NewController(root, gh, backends, testLabels(c.t), []string{"ci"}, nil)
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	ctl.Sleep, ctl.Clock, ctl.LocalHour = c.clock.sleep, c.clock.clock, func() int { return hour }
+	ctl.Sleep, ctl.Clock = c.clock.sleep, c.clock.clock
 	ctl.Schedule.Zone = time.UTC
 	return ctl
 }
 
-func (c *controllerTest) make(backend *fakeBackend, gh *fakeGitHub, hour int) *Controller {
+func (c *controllerTest) make(backend *fakeBackend, gh *fakeGitHub) *Controller {
 	must(c.t, saveJSON(filepath.Join(c.root, "bases.json"),
 		map[string]Record{"ubuntu-x64": {"name": "hc-base-ubuntu-x64-1", "os": "linux"}}))
 	backend.bases["hc-base-ubuntu-x64-1"] = true
-	return c.controller(c.root, map[string]Backend{"hyperv": backend}, gh, hour)
+	return c.controller(c.root, map[string]Backend{"hyperv": backend}, gh)
 }
 
 func must(t *testing.T, err error) {
@@ -234,7 +238,7 @@ func captureLog(t *testing.T) *bytes.Buffer {
 func TestJobRunsAndItsVMIsDiscarded(t *testing.T) {
 	c := newControllerTest(t)
 	backend, gh := newFakeBackend(2), &fakeGitHub{}
-	ctl := c.make(backend, gh, 14)
+	ctl := c.make(backend, gh)
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	if len(backend.discarded) != 1 || exists(ctl.ActiveFile) || !reflect.DeepEqual(gh.retired, []int64{42}) {
 		t.Fatalf("discarded %v, journal %v, retired %v", backend.discarded, exists(ctl.ActiveFile), gh.retired)
@@ -245,7 +249,7 @@ func TestBusyJobCanRunLongerThanThreeHours(t *testing.T) {
 	c := newControllerTest(t)
 	const duration = 4 * 3600
 	backend, gh := newFakeBackend(duration/15), &fakeGitHub{busy: true}
-	ctl := c.make(backend, gh, 14)
+	ctl := c.make(backend, gh)
 	ctl.Sleep = func(seconds float64) {
 		c.clock.sleep(seconds)
 		if c.clock.now-1000 >= duration {
@@ -261,7 +265,7 @@ func TestBusyJobCanRunLongerThanThreeHours(t *testing.T) {
 func TestJobTextCarriesRunnerAndJIT(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
-	ctl := c.make(backend, &fakeGitHub{busy: true}, 14)
+	ctl := c.make(backend, &fakeGitHub{busy: true})
 	must(t, ctl.RunJob(repo, "android"))
 	for _, vm := range backend.vms {
 		if !strings.Contains(vm.job, "jit=JIT\n") || !strings.Contains(vm.job, "runner_sha256="+strings.Repeat("0", 64)) {
@@ -275,7 +279,7 @@ func TestJobTextCarriesRunnerAndJIT(t *testing.T) {
 func TestIdleRunnerIsRetired(t *testing.T) {
 	c := newControllerTest(t)
 	backend, gh := newFakeBackend(1_000_000), &fakeGitHub{queued: []Job{job("linux-x64")}}
-	ctl := c.make(backend, gh, 14)
+	ctl := c.make(backend, gh)
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	elapsed := c.clock.now - 1000
 	if elapsed <= IdleSeconds || elapsed >= IdleSeconds+60 || len(backend.discarded) != 1 {
@@ -286,7 +290,7 @@ func TestIdleRunnerIsRetired(t *testing.T) {
 func TestBusyRunnerKeepsJournalForRecovery(t *testing.T) {
 	c := newControllerTest(t)
 	backend, gh := newFakeBackend(0), &fakeGitHub{busy: true}
-	ctl := c.make(backend, gh, 14)
+	ctl := c.make(backend, gh)
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	if len(backend.discarded) != 0 || activeJournal(t, ctl).Repo != repo {
 		t.Fatal("the journal was not kept")
@@ -305,7 +309,7 @@ func TestFailedStartCleansUp(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
 	backend.failStart = true
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	if err := ctl.RunJob(repo, "linux-x64"); err == nil {
 		t.Fatal("no error")
 	}
@@ -316,7 +320,7 @@ func TestFailedStartCleansUp(t *testing.T) {
 
 func TestRecoveryOfAVMThatNeverExisted(t *testing.T) {
 	c := newControllerTest(t)
-	ctl := c.make(newFakeBackend(2), &fakeGitHub{}, 14)
+	ctl := c.make(newFakeBackend(2), &fakeGitHub{})
 	must(t, saveJSON(ctl.ActiveFile, activeJob{Repo: repo, Label: "linux-x64", Base: "ubuntu-x64", VM: newName("ubuntu-x64")}))
 	if recovered, err := ctl.Recover(); !recovered || err != nil || exists(ctl.ActiveFile) {
 		t.Fatalf("not recovered: %v", err)
@@ -326,7 +330,7 @@ func TestRecoveryOfAVMThatNeverExisted(t *testing.T) {
 func TestLowDiskStartsNoJobAndWritesNoJournal(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	c.free = 1
 	if err := ctl.RunJob(repo, "linux-x64"); err == nil {
 		t.Fatal("no error")
@@ -339,7 +343,7 @@ func TestLowDiskStartsNoJobAndWritesNoJournal(t *testing.T) {
 func TestBuildKeepsExistingBaseAndRefreshReplacesIt(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	must(t, ctl.Build("ubuntu-x64", false))
 	if len(backend.built) != 0 {
 		t.Fatal("built an image that was there")
@@ -354,11 +358,11 @@ func TestBuildKeepsExistingBaseAndRefreshReplacesIt(t *testing.T) {
 func TestRefreshWithLittleSpaceKeepsOldBase(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	original := bases(t, ctl)
 	c.free = 10
 	err := ctl.Build("ubuntu-x64", true)
-	if err == nil || !strings.Contains(err.Error(), "old image keeps serving jobs") {
+	if err == nil || !strings.Contains(err.Error(), "old image is retained") {
 		t.Fatalf("error: %v", err)
 	}
 	if len(backend.built) != 0 || !reflect.DeepEqual(backend.baseNames(), []string{"hc-base-ubuntu-x64-1"}) ||
@@ -370,7 +374,7 @@ func TestRefreshWithLittleSpaceKeepsOldBase(t *testing.T) {
 func TestFailedRefreshKeepsOldBase(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	original := bases(t, ctl)
 	backend.buildErr = errors.New("install failed")
 	if err := ctl.Build("ubuntu-x64", true); err == nil || !strings.Contains(err.Error(), "install failed") {
@@ -384,7 +388,7 @@ func TestFailedRefreshKeepsOldBase(t *testing.T) {
 func TestMissingBaseIsRebuilt(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	clear(backend.bases)
 	must(t, ctl.Build("ubuntu-x64", false))
 	if !reflect.DeepEqual(backend.built, []string{"ubuntu-x64"}) {
@@ -394,7 +398,7 @@ func TestMissingBaseIsRebuilt(t *testing.T) {
 
 func TestServedLabelsFollowBuiltBases(t *testing.T) {
 	c := newControllerTest(t)
-	ctl := c.make(newFakeBackend(2), &fakeGitHub{}, 14)
+	ctl := c.make(newFakeBackend(2), &fakeGitHub{})
 	want := []string{"android", "ci", "home-ci-ubuntu-x64", "linux-x64"}
 	if got := sortedKeys(ctl.ServedLabels()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("served %v", got)
@@ -403,7 +407,7 @@ func TestServedLabelsFollowBuiltBases(t *testing.T) {
 
 func TestDrainStopsServe(t *testing.T) {
 	c := newControllerTest(t)
-	ctl := c.make(newFakeBackend(2), &fakeGitHub{}, 14)
+	ctl := c.make(newFakeBackend(2), &fakeGitHub{})
 	must(t, os.WriteFile(ctl.DrainFile, nil, 0o644))
 	must(t, ctl.Serve())
 }
@@ -425,8 +429,8 @@ func isoDay(year, week, day int) float64 {
 
 func (c *controllerTest) dueUbuntu(hour int) (*Controller, *fakeBackend, *fakeGitHub) {
 	backend, gh := newFakeBackend(2), &fakeGitHub{}
-	ctl := c.make(backend, gh, hour)
-	c.clock.now = isoDay(2026, 50, 2)
+	ctl := c.make(backend, gh)
+	c.clock.now = isoDay(2026, 50, 2) + float64(hour*3600)
 	c.publishAt(ctl, backend, "ubuntu-x64", c.clock.now-14*86400)
 	return ctl, backend, gh
 }
@@ -445,11 +449,25 @@ func scheduled(t *testing.T, ctl *Controller) []string {
 	return due
 }
 
-func TestDueRebuildWaitsForTheNight(t *testing.T) {
+func TestDueRebuildCatchesUpAfterItsNight(t *testing.T) {
 	c := newControllerTest(t)
 	ctl, backend, _ := c.dueUbuntu(14)
-	if !reflect.DeepEqual(scheduled(t, ctl), []string{"ubuntu-x64"}) || serveOnce(t, ctl) || len(backend.built) != 0 {
-		t.Fatal("rebuilt in the day")
+	if !reflect.DeepEqual(scheduled(t, ctl), []string{"ubuntu-x64"}) || !serveOnce(t, ctl) || len(backend.built) != 1 {
+		t.Fatal("the missed night prevented the rebuild")
+	}
+}
+
+func TestRebuildWaitsUntilOneAMThenStarts(t *testing.T) {
+	c := newControllerTest(t)
+	ctl, backend, _ := c.dueUbuntu(0)
+	start := isoDay(2026, 50, 1) + 3600
+	c.clock.now = start - 1
+	if serveOnce(t, ctl) || len(backend.built) != 0 || ctl.BaseForLabel("linux-x64") == "" {
+		t.Fatal("rebuild started or jobs paused before the due time")
+	}
+	c.clock.now = start
+	if !serveOnce(t, ctl) || len(backend.built) != 1 || ctl.BaseForLabel("linux-x64") == "" {
+		t.Fatal("rebuild did not start and restore availability at the due time")
 	}
 }
 
@@ -467,7 +485,7 @@ func TestMaintenanceReadsChangedScheduleWithoutRestart(t *testing.T) {
 	}
 }
 
-func TestDueRebuildRunsOnceAtNightWithNothingQueued(t *testing.T) {
+func TestDueRebuildRunsOnce(t *testing.T) {
 	c := newControllerTest(t)
 	ctl, backend, _ := c.dueUbuntu(2)
 	if !serveOnce(t, ctl) || !reflect.DeepEqual(backend.built, []string{"ubuntu-x64"}) {
@@ -478,20 +496,69 @@ func TestDueRebuildRunsOnceAtNightWithNothingQueued(t *testing.T) {
 	}
 }
 
-func TestQueuedJobGoesBeforeADueRebuild(t *testing.T) {
+func TestDueRebuildGoesBeforeQueuedJobsEvenDuringTheDay(t *testing.T) {
 	c := newControllerTest(t)
-	ctl, backend, gh := c.dueUbuntu(2)
+	ctl, backend, gh := c.dueUbuntu(14)
 	gh.queued = []Job{job("windows-x64"), job("linux-x64")}
 	gh.busy = true
-	if !serveOnce(t, ctl) || !reflect.DeepEqual(gh.jitLabels, []string{"linux-x64"}) || len(backend.built) != 0 {
+	c.publishAt(ctl, backend, "windows-x64", c.clock.now)
+	if !serveOnce(t, ctl) || len(gh.jitLabels) != 0 || !reflect.DeepEqual(backend.built, []string{"ubuntu-x64"}) {
 		t.Fatalf("ran %v, built %v", gh.jitLabels, backend.built)
+	}
+	gh.queued = []Job{job("linux-x64")}
+	if !serveOnce(t, ctl) || !reflect.DeepEqual(gh.jitLabels, []string{"linux-x64"}) {
+		t.Fatalf("jobs did not resume: %v", gh.jitLabels)
+	}
+}
+
+func TestCurrentJobFinishesBeforeDueRebuild(t *testing.T) {
+	c := newControllerTest(t)
+	ctl, backend, gh := c.dueUbuntu(0)
+	start := isoDay(2026, 50, 1) + 3600
+	c.clock.now = start - 5
+	gh.queued = []Job{job("linux-x64")}
+	if _, err := ctl.serveStep(); err != nil {
+		t.Fatal(err)
+	}
+	if c.clock.now < start || len(gh.jitLabels) != 1 || len(backend.built) != 0 || exists(ctl.ActiveFile) {
+		t.Fatal("the current job did not finish before maintenance")
+	}
+	if _, err := ctl.serveStep(); err != nil {
+		t.Fatal(err)
+	}
+	if len(gh.jitLabels) != 1 || len(backend.built) != 1 {
+		t.Fatal("another job started before the rebuild")
+	}
+}
+
+func TestRebuildGoesFirstWhenDueTimePassesDuringQueuePoll(t *testing.T) {
+	c := newControllerTest(t)
+	ctl, backend, gh := c.dueUbuntu(0)
+	c.clock.now = isoDay(2026, 50, 1) + 3599
+	gh.queued = []Job{job("linux-x64")}
+	gh.onQueue = func() { c.clock.now++ }
+	if !serveOnce(t, ctl) || len(gh.jitLabels) != 0 || len(backend.built) != 1 {
+		t.Fatal("started a job after the rebuild became due")
+	}
+}
+
+func TestChangedRecipeDoesNotChangeAutomaticRebuildDate(t *testing.T) {
+	c := newControllerTest(t)
+	ctl, backend, gh := c.dueUbuntu(14)
+	c.publishAt(ctl, backend, "ubuntu-x64", c.clock.now)
+	records := bases(t, ctl)
+	records["ubuntu-x64"]["recipe_sha256"] = "old"
+	must(t, saveJSON(ctl.BasesFile, records))
+	gh.queued = []Job{job("linux-x64")}
+	if !serveOnce(t, ctl) || len(backend.built) != 0 || len(gh.jitLabels) != 1 {
+		t.Fatal("a changed recipe blocked a job before the scheduled date")
 	}
 }
 
 func TestNoRebuildForABaseBuiltSinceItsWeek(t *testing.T) {
 	c := newControllerTest(t)
 	ctl, backend, _ := c.dueUbuntu(2)
-	c.publishAt(ctl, backend, "ubuntu-x64", c.clock.now-86400)
+	c.publishAt(ctl, backend, "ubuntu-x64", c.clock.now-86400+3600)
 	if serveOnce(t, ctl) || len(backend.built) != 0 {
 		t.Fatal("rebuilt")
 	}
@@ -499,7 +566,7 @@ func TestNoRebuildForABaseBuiltSinceItsWeek(t *testing.T) {
 
 func TestUnassignedCISpareRetiresBeforeIdleLimit(t *testing.T) {
 	c := newControllerTest(t)
-	ctl := c.make(newFakeBackend(1_000_000), &fakeGitHub{}, 14)
+	ctl := c.make(newFakeBackend(1_000_000), &fakeGitHub{})
 	must(t, ctl.RunJob(repo, "ci"))
 	if c.clock.now-1000 >= IdleSeconds || exists(ctl.ActiveFile) {
 		t.Fatal("the spare runner stayed")
@@ -510,8 +577,8 @@ func TestEitherUbuntuBaseCanServeCI(t *testing.T) {
 	c := newControllerTest(t)
 	pc, mac := newFakeBackend(2), newFakeBackend(2)
 	gh := &fakeGitHub{busy: true}
-	first := c.make(pc, gh, 14)
-	second := c.controller(filepath.Join(c.root, "mac"), map[string]Backend{"tart": mac}, gh, 14)
+	first := c.make(pc, gh)
+	second := c.controller(filepath.Join(c.root, "mac"), map[string]Backend{"tart": mac}, gh)
 	c.publishAt(second, mac, "ubuntu-arm64", c.clock.now)
 	gh.queued = []Job{job("linux-x64"), {repo, "ci", "2026-12-20T11:00:00Z", false}}
 	if first.BaseForLabel("ci") != "ubuntu-x64" || second.BaseForLabel("ci") != "ubuntu-arm64" {
@@ -525,9 +592,11 @@ func TestEitherUbuntuBaseCanServeCI(t *testing.T) {
 func TestFailedRebuildBacksOffAndKeepsBase(t *testing.T) {
 	c := newControllerTest(t)
 	captureLog(t)
-	ctl, backend, _ := c.dueUbuntu(2)
+	ctl, backend, gh := c.dueUbuntu(2)
 	old := bases(t, ctl)["ubuntu-x64"]
 	backend.buildErr = errors.New("install failed")
+	c.publishAt(ctl, backend, "windows-x64", c.clock.now)
+	gh.queued = []Job{job("linux-x64"), job("windows-x64")}
 	if !serveOnce(t, ctl) {
 		t.Fatal("no rebuild")
 	}
@@ -535,19 +604,30 @@ func TestFailedRebuildBacksOffAndKeepsBase(t *testing.T) {
 	if str(now, "name") != str(old, "name") || num(now, "built_at") != num(old, "built_at") {
 		t.Fatal("the old image changed")
 	}
-	if len(scheduled(t, ctl)) != 0 || serveOnce(t, ctl) {
-		t.Fatal("no back-off")
+	if len(scheduled(t, ctl)) != 0 || ctl.BaseForLabel("linux-x64") != "" {
+		t.Fatal("failed rebuild did not back off or pause its jobs")
+	}
+	if !serveOnce(t, ctl) || !reflect.DeepEqual(gh.jitLabels, []string{"windows-x64"}) {
+		t.Fatalf("other images cannot serve jobs: %v", gh.jitLabels)
+	}
+	gh.queued = []Job{job("linux-x64")}
+	if serveOnce(t, ctl) {
+		t.Fatal("the old image accepted a job during retry delay")
 	}
 	c.clock.now += RefreshRetrySeconds
-	if !reflect.DeepEqual(scheduled(t, ctl), []string{"ubuntu-x64"}) {
-		t.Fatal("no retry")
+	backend.buildErr = nil
+	if !reflect.DeepEqual(scheduled(t, ctl), []string{"ubuntu-x64"}) || !serveOnce(t, ctl) {
+		t.Fatal("no retry after six hours")
+	}
+	if !serveOnce(t, ctl) || !reflect.DeepEqual(gh.jitLabels, []string{"windows-x64", "linux-x64"}) {
+		t.Fatal("jobs did not resume after retry")
 	}
 }
 
 func TestInterruptedCandidateIsRemovedNotPublishedBase(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	old := bases(t, ctl)["ubuntu-x64"]
 	backend.bases["hc-base-ubuntu-x64-candidate"] = true
 	must(t, saveJSON(ctl.BuildingFile, buildJournal{"ubuntu-x64", "hc-base-ubuntu-x64-candidate", old}))
@@ -560,7 +640,7 @@ func TestInterruptedCandidateIsRemovedNotPublishedBase(t *testing.T) {
 func TestInterruptedAfterPublishRemovesOnlyOldBase(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	old := bases(t, ctl)["ubuntu-x64"]
 	candidate := "hc-base-ubuntu-x64-candidate"
 	backend.bases[candidate] = true
@@ -592,7 +672,7 @@ func prefixed(prefix string, values []string) []string {
 func TestJobToolsAreRecordedForItsBase(t *testing.T) {
 	c := newControllerTest(t)
 	gh := &fakeGitHub{log: jobLog("flutter@3.47.6", "github:casey/just@1.58.0") + "a test quotes HOMECI tool x@1\n"}
-	ctl := c.make(newFakeBackend(2), gh, 14)
+	ctl := c.make(newFakeBackend(2), gh)
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	if !reflect.DeepEqual(gh.logRepos, []string{repo}) {
 		t.Fatalf("log of %v", gh.logRepos)
@@ -620,7 +700,7 @@ func TestJobPackagesAreRecordedWithTheLastPin(t *testing.T) {
 	for n, line := range lines {
 		fmt.Fprintf(&b, "2026-12-20T15:00:0%d.1234567Z %s\n", n, line)
 	}
-	ctl := c.make(newFakeBackend(2), &fakeGitHub{log: b.String()}, 14)
+	ctl := c.make(newFakeBackend(2), &fakeGitHub{log: b.String()})
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	want := []string{"package apt:curl=1:8.5.0-2ubuntu11~24.04", "package apt:libgtk-3-dev", "package brew:openssl@3"}
 	if got := recorded(t, ctl, "ubuntu-x64"); !reflect.DeepEqual(got, want) {
@@ -631,7 +711,7 @@ func TestJobPackagesAreRecordedWithTheLastPin(t *testing.T) {
 func TestRecordKeepsEveryVersionAndTheLastOptionsOfEach(t *testing.T) {
 	c := newControllerTest(t)
 	gh := &fakeGitHub{}
-	ctl := c.make(newFakeBackend(2), gh, 14)
+	ctl := c.make(newFakeBackend(2), gh)
 	for _, tool := range []string{`rust[targets="a"]@1.100.0`, `rust[targets="a"]@1.100.1`, `rust[targets="a,b"]@1.100.1`} {
 		gh.log = jobLog(tool)
 		must(t, ctl.RunJob(repo, "linux-x64"))
@@ -646,7 +726,7 @@ func TestUnavailableOrAbsentLogKeepsTheRecord(t *testing.T) {
 	c := newControllerTest(t)
 	captureLog(t)
 	gh := &fakeGitHub{log: jobLog("flutter@3.47.6")}
-	ctl := c.make(newFakeBackend(2), gh, 14)
+	ctl := c.make(newFakeBackend(2), gh)
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	for _, failure := range []error{nil, errors.New("HTTP 404")} {
 		gh.log, gh.logErr = "", failure
@@ -660,7 +740,7 @@ func TestUnavailableOrAbsentLogKeepsTheRecord(t *testing.T) {
 func TestRecoveredJobIsRecorded(t *testing.T) {
 	c := newControllerTest(t)
 	gh := &fakeGitHub{busy: true, log: jobLog("flutter@3.47.6")}
-	ctl := c.make(newFakeBackend(0), gh, 14)
+	ctl := c.make(newFakeBackend(0), gh)
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	if tools, _ := ctl.Tools(); len(tools) != 0 {
 		t.Fatal("recorded before the job ended")
@@ -677,7 +757,7 @@ func TestRecoveredJobIsRecorded(t *testing.T) {
 func TestRefreshBakesTheRecordAndStartsItAfresh(t *testing.T) {
 	c := newControllerTest(t)
 	backend, gh := newFakeBackend(2), &fakeGitHub{log: jobLog("flutter@3.47.6")}
-	ctl := c.make(backend, gh, 14)
+	ctl := c.make(backend, gh)
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	tools, err := ctl.Tools()
 	must(t, err)
@@ -708,7 +788,7 @@ func TestSetupScriptsReachTheBuildInOrderAndChangeTheRecipe(t *testing.T) {
 	absolute := filepath.Join(c.root, "sub", "My Tools!.sh")
 	must(t, os.MkdirAll(filepath.Dir(absolute), 0o755))
 	must(t, os.WriteFile(absolute, []byte("echo tools\n"), 0o644))
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	ctl.Setup = map[string][]string{"ubuntu-x64": {"docker.sh", absolute}}
 	scripts, err := ctl.SetupScripts("ubuntu-x64")
 	must(t, err)
@@ -738,7 +818,7 @@ func TestSetupScriptsReachTheBuildInOrderAndChangeTheRecipe(t *testing.T) {
 
 func TestSetupScriptsMustSuitTheirImage(t *testing.T) {
 	c := newControllerTest(t)
-	ctl := c.make(newFakeBackend(2), &fakeGitHub{}, 14)
+	ctl := c.make(newFakeBackend(2), &fakeGitHub{})
 	ctl.Setup = map[string][]string{"windows-x64": {"docker.sh"}}
 	if _, err := ctl.SetupScripts("windows-x64"); err == nil {
 		t.Fatal("a .sh script for Windows")
@@ -751,7 +831,7 @@ func TestSetupScriptsMustSuitTheirImage(t *testing.T) {
 func TestRemoveAllDeletesEveryBaseAndTheRecord(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(2)
-	ctl := c.make(backend, &fakeGitHub{}, 14)
+	ctl := c.make(backend, &fakeGitHub{})
 	must(t, saveJSON(ctl.ToolsFile, map[string]any{"ubuntu-x64": map[string]any{}}))
 	must(t, ctl.RemoveAll())
 	if len(backend.bases) != 0 || len(bases(t, ctl)) != 0 || exists(ctl.ToolsFile) {
@@ -762,7 +842,7 @@ func TestRemoveAllDeletesEveryBaseAndTheRecord(t *testing.T) {
 func TestRemoveAllWaitsForABusyJob(t *testing.T) {
 	c := newControllerTest(t)
 	backend := newFakeBackend(0)
-	ctl := c.make(backend, &fakeGitHub{busy: true}, 14)
+	ctl := c.make(backend, &fakeGitHub{busy: true})
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	backend.vms[activeJournal(t, ctl).VM] = &fakeVM{}
 	if err := ctl.RemoveAll(); err == nil {
@@ -792,7 +872,7 @@ func TestARunnerWhoseJobLeftTheQueueRetires(t *testing.T) {
 	backend := newFakeBackend(1_000_000)
 	// Another repository's job of the label does not keep it.
 	gh := &fakeGitHub{queued: []Job{{"team/web", "linux-x64", "2026-12-20T10:00:00Z", false}}}
-	ctl := c.make(backend, gh, 14)
+	ctl := c.make(backend, gh)
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	if c.clock.now-1000 >= 300 || len(backend.discarded) != 1 {
 		t.Fatal("the runner stayed")
@@ -802,7 +882,7 @@ func TestARunnerWhoseJobLeftTheQueueRetires(t *testing.T) {
 func TestARunnerStaysWhileTheQueueCannotBeRead(t *testing.T) {
 	c := newControllerTest(t)
 	captureLog(t)
-	ctl := c.make(newFakeBackend(1_000_000), &fakeGitHub{queueErr: errors.New("HTTP 502")}, 14)
+	ctl := c.make(newFakeBackend(1_000_000), &fakeGitHub{queueErr: errors.New("HTTP 502")})
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	if c.clock.now-1000 <= IdleSeconds {
 		t.Fatal("the runner left early")
@@ -813,7 +893,7 @@ func TestARunnerRetiresWhileAForkJobWaitsForItsLabel(t *testing.T) {
 	c := newControllerTest(t)
 	fork := job("linux-x64")
 	fork.Fork = true
-	ctl := c.make(newFakeBackend(1_000_000), &fakeGitHub{queued: []Job{job("linux-x64"), fork}}, 14)
+	ctl := c.make(newFakeBackend(1_000_000), &fakeGitHub{queued: []Job{job("linux-x64"), fork}})
 	must(t, ctl.RunJob(repo, "linux-x64"))
 	if c.clock.now-1000 >= 300 {
 		t.Fatal("the runner stayed")
@@ -822,7 +902,7 @@ func TestARunnerRetiresWhileAForkJobWaitsForItsLabel(t *testing.T) {
 
 func TestTheOldestJobOfAnyRepositoryGoesFirst(t *testing.T) {
 	c := newControllerTest(t)
-	ctl := c.make(newFakeBackend(2), &fakeGitHub{}, 14)
+	ctl := c.make(newFakeBackend(2), &fakeGitHub{})
 	older := Job{"team/web", "linux-x64", "2026-12-20T09:00:00Z", false}
 	if got := ctl.Pick([]Job{older, job("linux-x64")}); *got != older {
 		t.Fatalf("picked %v", got)
@@ -834,7 +914,7 @@ func TestTheOldestJobOfAnyRepositoryGoesFirst(t *testing.T) {
 
 func TestAForkJobHoldsItsRepositoryAndLabel(t *testing.T) {
 	c := newControllerTest(t)
-	ctl := c.make(newFakeBackend(2), &fakeGitHub{}, 14)
+	ctl := c.make(newFakeBackend(2), &fakeGitHub{})
 	fork := Job{repo, "linux-x64", "2026-12-20T09:00:00Z", true}
 	other := Job{"team/web", "linux-x64", "2026-12-20T11:00:00Z", false}
 	jobs := []Job{fork, job("linux-x64"), other, {repo, "android", "2026-12-20T12:00:00Z", false}}

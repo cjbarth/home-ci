@@ -98,11 +98,10 @@ type Controller struct {
 	// Setup is, for each image, the scripts that end its build (SetupScripts).
 	Setup map[string][]string
 	// Schedule is when this host rebuilds its images.
-	Schedule  Schedule
-	IOS       *iosDeployer
-	Sleep     func(seconds float64)
-	Clock     func() float64
-	LocalHour func() int
+	Schedule Schedule
+	IOS      *iosDeployer
+	Sleep    func(seconds float64)
+	Clock    func() float64
 
 	BasesFile, ActiveFile, BuildingFile, ToolsFile, DrainFile string
 
@@ -136,7 +135,6 @@ func NewController(root string, github Hub, backends map[string]Backend, labels 
 		BuildingFile: filepath.Join(root, "building.json"), ToolsFile: filepath.Join(root, "tools.json"),
 		DrainFile: filepath.Join(root, "drain.request"),
 		lock:      &Lock{path: filepath.Join(root, "controller.lock")}, held: map[[2]string]bool{}}
-	c.LocalHour = func() int { return time.Unix(int64(c.Clock()), 0).Hour() }
 	return c, nil
 }
 
@@ -224,7 +222,7 @@ func (c *Controller) Build(baseID string, refresh bool) (err error) {
 	if available < float64(need) {
 		retained := ""
 		if old != nil {
-			retained = "; its old image keeps serving jobs"
+			retained = "; its old image is retained"
 		}
 		return fmt.Errorf("building %s needs %d GiB free in %s, and %.0f GiB is free%s", baseID, need, c.Root,
 			available, retained)
@@ -295,8 +293,8 @@ func (c *Controller) RecoverBuild() error {
 	return removeFile(c.BuildingFile)
 }
 
-// ScheduledBases are the images of this host whose weekly rebuild is due,
-// the longest due first.
+// ScheduledBases are the images with a due rebuild whose retry delay has
+// ended, the longest due first.
 func (c *Controller) ScheduledBases() ([]string, error) {
 	now := c.Clock()
 	bases, err := c.BaseRecords()
@@ -324,7 +322,7 @@ func (c *Controller) ScheduledBases() ([]string, error) {
 }
 
 // A schedule change does not need to stop a running job or image build.
-// The controller reads the settings again before starting maintenance.
+// The controller reads the settings before it takes more work.
 func (c *Controller) reloadSchedule() error {
 	settings, err := loadRecord(filepath.Join(c.Root, "config.json"))
 	if err != nil || settings["refresh"] == nil {
@@ -359,23 +357,28 @@ func (c *Controller) saveSchedule(schedule Schedule) error {
 	return nil
 }
 
-// RefreshScheduled rebuilds an image; when that fails, the old image serves
-// and the next try is after 6 hours.
-func (c *Controller) RefreshScheduled(baseID string) {
+// RefreshScheduled retains the old disk on failure, but pauses its jobs
+// until a successful rebuild. The next try is after 6 hours.
+func (c *Controller) RefreshScheduled(baseID string) error {
 	logInfo("Scheduled rebuild of %s", baseID)
 	err := c.Build(baseID, true)
 	if err == nil {
-		return
+		return nil
 	}
 	logError("Scheduled rebuild of %s failed: %v", baseID, err)
 	bases, readErr := c.BaseRecords()
-	if readErr != nil || bases[baseID] == nil {
-		return
+	if readErr != nil {
+		return readErr
+	}
+	if bases[baseID] == nil {
+		return nil
 	}
 	bases[baseID]["refresh_retry_after"] = c.Clock() + RefreshRetrySeconds
-	if saveJSON(c.BasesFile, bases) == nil {
-		logWarn("Retaining published %s base; the next try is after 6 hours", baseID)
+	if err := saveJSON(c.BasesFile, bases); err != nil {
+		return err
 	}
+	logWarn("Retaining published %s base; its jobs are paused until rebuild succeeds; retry after 6 hours", baseID)
+	return nil
 }
 
 // SetupScripts are the settings' setup scripts of an image, with the names
@@ -484,24 +487,35 @@ func (c *Controller) recordTools(journal activeJob) {
 // --- jobs ------------------------------------------------------------------------
 
 // BaseForLabel is the image that runs a label's jobs here; "" for none.
+// A due image is not available even while its failed rebuild waits to retry.
 func (c *Controller) BaseForLabel(label string) string {
 	bases, err := c.BaseRecords()
 	if err != nil {
 		return ""
 	}
+	return c.availableBase(label, bases, c.Clock())
+}
+
+func (c *Controller) availableBase(label string, bases map[string]Record, now float64) string {
 	for _, baseID := range c.Labels[label] {
-		if bases[baseID] != nil && c.Backends[Bases[baseID].Backend] != nil {
+		if record := bases[baseID]; record != nil && c.Backends[Bases[baseID].Backend] != nil &&
+			!c.Schedule.due(baseID, record, now) {
 			return baseID
 		}
 	}
 	return ""
 }
 
-// ServedLabels are the labels whose jobs this host runs.
+// ServedLabels are the labels whose jobs this host can run now.
 func (c *Controller) ServedLabels() map[string]bool {
 	served := map[string]bool{}
+	bases, err := c.BaseRecords()
+	if err != nil {
+		return served
+	}
+	now := c.Clock()
 	for label := range c.Labels {
-		if c.BaseForLabel(label) != "" {
+		if c.availableBase(label, bases, now) != "" {
 			served[label] = true
 		}
 	}
@@ -791,20 +805,9 @@ func (c *Controller) Pick(jobs []Job) *Job {
 	return best
 }
 
-// ServeOnce is one poll: a queued job that this host serves, else a due
-// rebuild at night.
-func (c *Controller) ServeOnce() (bool, error) {
-	if job := c.Pick(c.GitHub.QueuedJobs(c.ServedLabels())); job != nil {
-		return true, c.RunJob(job.Repo, job.Label)
-	}
-	if c.IOS != nil {
-		if err := c.IOS.Poll(); err != nil {
-			logWarn("iOS deployments: %v", err)
-		}
-	}
-	if !MaintenanceHour(c.LocalHour()) {
-		return false, nil
-	}
+// rebuildDue takes priority over new jobs. A failed build's retry delay
+// does not prevent jobs for other images from running.
+func (c *Controller) rebuildDue() (bool, error) {
 	if err := c.reloadSchedule(); err != nil {
 		return false, err
 	}
@@ -813,8 +816,31 @@ func (c *Controller) ServeOnce() (bool, error) {
 		return false, err
 	}
 	if len(due) > 0 {
-		c.RefreshScheduled(due[0])
-		return true, nil
+		return true, c.RefreshScheduled(due[0])
+	}
+	return false, nil
+}
+
+// ServeOnce is one poll: rebuild a due image first, else serve a queued job.
+func (c *Controller) ServeOnce() (bool, error) {
+	if worked, err := c.rebuildDue(); worked || err != nil {
+		return worked, err
+	}
+	if labels := c.ServedLabels(); len(labels) > 0 {
+		if job := c.Pick(c.GitHub.QueuedJobs(labels)); job != nil {
+			// The due time or schedule can change while the API responds.
+			if worked, err := c.rebuildDue(); worked || err != nil {
+				return worked, err
+			}
+			if c.BaseForLabel(job.Label) != "" {
+				return true, c.RunJob(job.Repo, job.Label)
+			}
+		}
+	}
+	if c.IOS != nil {
+		if err := c.IOS.Poll(); err != nil {
+			logWarn("iOS deployments: %v", err)
+		}
 	}
 	return false, nil
 }

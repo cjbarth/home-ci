@@ -77,26 +77,32 @@ The setup action writes a line in the job's log for each tool and package:
 
 After the job, home-ci reads these lines and records them in `tools.json`.
 The next rebuild installs them in the image. If an entry does not install,
-the build continues, and jobs install it. `status` shows the record.
+the build continues, and jobs install it. `status` shows how many entries
+each image has. Press **4** (Status and logs), then **3** (Image tools and
+packages). Select an image to see the exact tools, versions and packages
+that its next rebuild will try to install.
 
 ## Rebuilds
 
-home-ci rebuilds each image every 5 weeks, at night, to get the updates.
+home-ci rebuilds each image every 5 weeks to get the updates.
 
-- Each image has its own week. Each host has a night of the week.
-- The rebuild starts between 01:00 and 06:00, when no job waits.
-- `install` selects the host's week and night at random. Two hosts that
-  serve the same image then rebuild it on different nights.
-- Press **1** (Manage images), then **4** (Rebuild schedule) to see the
-  dates, change the day, or change the weekly rotation. The menu previews
-  the new dates before it saves the settings. Each day is in local time,
-  from 01:00 to 06:00 in the morning of that day. The controller reads the
-  new schedule at its next maintenance check; current jobs and builds
-  continue. A newly due image can rebuild in the next maintenance window.
-- **4** (Status and logs), then **1** (Detailed host status), and `status`
-  also show the next rebuild of each image.
-- The old image serves jobs until the new image is ready. If a rebuild
-  fails, home-ci tries again after 6 hours or more.
+- Each image has its own week. Each host has a day of the week.
+- The rebuild is due at 01:00 local time. The current job finishes first.
+  The rebuild then starts before the controller starts another job.
+- If the host is off or busy at 01:00, the rebuild stays due.
+- `install` selects the host's week and day at random. Two hosts that
+  serve the same image then rebuild it on different days.
+- Press **1** (Manage images), then **4** (Rebuild schedule) to see
+  the dates and change the day or weekly rotation. The menu previews
+  the dates before it saves the settings. The controller reads the
+  settings before it starts its next job or rebuild.
+- Press **4** (Status and logs), then **1** (Detailed host status) to
+  see the next rebuild of each image.
+- If a scheduled rebuild fails, home-ci keeps the old disk, if present,
+  and tries again after 6 hours. Jobs for that image wait until the
+  rebuild succeeds. Other images can serve jobs between attempts.
+- A changed recipe or new source does not change the scheduled date.
+  To rebuild sooner, use Check for updates or select an image to rebuild.
 - A build that stops making progress for one hour fails.
 
 Press **1** (Manage images) in the main menu. Commands:

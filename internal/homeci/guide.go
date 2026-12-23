@@ -110,12 +110,21 @@ func nextSteps(ctl *Controller, settings Record, serviceState string) []string {
 	}
 	if len(steps) == 0 {
 		labels := sortedKeys(ctl.ServedLabels())
-		example := "home-ci-ubuntu-x64"
-		if len(labels) > 0 {
-			example = labels[0]
+		var paused []string
+		for _, baseID := range hostBases() {
+			if record := bases[baseID]; record != nil && ctl.Schedule.due(baseID, record, ctl.Clock()) {
+				paused = append(paused, baseID)
+			}
 		}
-		steps = append(steps, fmt.Sprintf("Ready. A workflow job runs here when it asks for one of these labels: %s. "+
-			"For example: runs-on: %s", strings.Join(labels, ", "), example))
+		if len(paused) > 0 {
+			steps = append(steps, "Rebuild due: "+strings.Join(paused, ", ")+". Jobs for these images wait until their rebuilds succeed.")
+		}
+		if len(labels) > 0 {
+			steps = append(steps, fmt.Sprintf("Ready. A workflow job runs here when it asks for one of these labels: %s. "+
+				"For example: runs-on: %s", strings.Join(labels, ", "), labels[0]))
+		} else if len(paused) == 0 {
+			steps = append(steps, "No images are available for jobs. Check the image status.")
+		}
 	}
 	return steps
 }
@@ -186,6 +195,9 @@ func rebuildScheduleText(title string, schedule Schedule, bases map[string]Recor
 			if schedule.due(id, record, now) {
 				r.at = schedule.since(id, now)
 				r.rebuild = "Due since " + r.at.Format("2006-01-02")
+				if retry := num(record, "refresh_retry_after"); retry > now {
+					r.rebuild = "Retry " + time.Unix(int64(retry), 0).In(schedule.zone()).Format("Jan 2 15:04")
+				}
 			} else {
 				r.at = schedule.next(id, now)
 				r.rebuild = r.at.Format("Mon 2006-01-02")
@@ -197,10 +209,11 @@ func rebuildScheduleText(title string, schedule Schedule, bases map[string]Recor
 		return !rows[i].at.IsZero() && (rows[j].at.IsZero() || rows[i].at.Before(rows[j].at))
 	})
 	lines := []string{section(title), "",
-		fmt.Sprintf("- Day: %s, 01:00-06:00 local time", weekdays[schedule.Night]),
+		fmt.Sprintf("- Day: %s, 01:00 local time", weekdays[schedule.Night]),
 		fmt.Sprintf("- Rotation: %d of %d; each image is rebuilt every %d weeks.", schedule.Week+1, RefreshSlots, RefreshSlots),
-		"- Rebuilds start only when no job is waiting. If a window is missed,",
-		"  the rebuild waits for the next available one.", "",
+		"- A due rebuild goes before new jobs. The current job finishes first.",
+		"- If the host is off or busy, it rebuilds when it is available.",
+		"- If a rebuild fails, jobs for that image wait for a successful retry.", "",
 		"| Image          | Last built       | Next rebuild         |",
 		"|----------------|------------------|----------------------|"}
 	for _, r := range rows {
@@ -222,7 +235,8 @@ func statusText(ctl *Controller, settings Record, serviceState, version, install
 		}
 	}
 	if len(recordedTools) > 0 {
-		lines = append(lines, "", section("Recorded tools and packages"), "", items(false, recordedTools...))
+		lines = append(lines, "", section("Recorded tools and packages"), "", items(false, recordedTools...),
+			"", wrap("To see the list, select 4 (Status and logs), then 3 (Image tools and packages)."))
 	}
 	var extra []string
 	for label, images := range ctl.Labels {

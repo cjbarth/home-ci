@@ -1182,7 +1182,7 @@ func runCommand(o *options) (int, error) {
 			}
 		}
 		if len(failed) > 0 {
-			logError("These images failed to build: %s. The old image of each, if any, still serves its jobs; the "+
+			logError("These images failed to build: %s. The old image of each, if any, is retained; the "+
 				"build's log is in %s", strings.Join(failed, ", "), filepath.Join(root, "logs"))
 		}
 	}
