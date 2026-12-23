@@ -289,7 +289,7 @@ func iosStatusLines(root string) []string {
 		return []string{"iOS deployments: " + err.Error()}
 	}
 	if len(rules) == 0 {
-		return []string{"iOS deployments: none (choose 11 to set up)"}
+		return []string{"iOS deployments: none"}
 	}
 	states, err := readIOSStatus(root)
 	if err != nil {

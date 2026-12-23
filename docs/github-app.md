@@ -17,7 +17,7 @@ The App has no webhook. Each host asks GitHub for jobs each 30 seconds.
 
 ## Make the App
 
-Select **5** in the menu and answer `n`. Or type `create-app`.
+Press **3** (Configuration), then **1** (GitHub connection), and answer `n`. Or type `create-app`.
 
 - GitHub makes the App on the account that your browser is signed in to.
 - The name of an App must be unique on GitHub. home-ci gives the name
@@ -35,7 +35,7 @@ Each host has its own key. Do not copy a key from one host to another.
    **Edit** next to your App.
 2. Select **Credentials**, then the **Key pairs** tab. Make a new key. Your
    browser downloads it.
-3. In home-ci's menu, select **5** and answer `y`.
+3. In home-ci's menu, press **3**, then **1**, and answer `y`.
 4. Type the App ID and the accounts. home-ci finds the newest key in
    Downloads. If it asks for the path: on the Mac, drag the key into the
    window. On the PC, right-click the key in File Explorer, select **Copy as

@@ -41,8 +41,9 @@ Set-Service sshd -StartupType Automatic
 Start-Service sshd
 ```
 
-At the PC, also download home-ci and select **1** one time. winget does not
-work in an SSH session before winget 1.31.
+At the PC, also download home-ci and press **1** (Manage images), then
+**1** (Build missing images) one time. winget does not work in an SSH
+session before winget 1.31.
 
 Connect with `ssh NAME@PC`. Use your account password, not your PIN. Type
 `powershell` first. To restart, type `Restart-Computer`.
@@ -66,9 +67,9 @@ your own computer with `create-app`. On Linux, download
 
 - A job VM uses 4 CPU cores and 8 GB of memory. The settings `cpus` and
   `memory_gib` change this.
-- To use the full computer, select **7** in the menu. The current job ends
-  first. Select **6** to start home-ci again. GitHub cancels a job that
-  waits for 24 hours.
+- To use the full computer, press **2** (Manage controller), then **1**,
+  and confirm. The current job ends first. To start home-ci again, press
+  **2**, then **1**, and confirm. GitHub cancels a job that waits for 24 hours.
 - The screen can turn off. The computer must not sleep.
 - A rebuild of an image uses the computer for hours. Rebuilds start at night
   ([Images](images.md#rebuilds)).
@@ -109,8 +110,8 @@ necessary. home-ci writes it when you connect to GitHub.
 
 ## Update home-ci
 
-Select **10** in the menu, or type `upgrade`. home-ci downloads the newest
-release, checks it against `SHA256SUMS` and installs it. `upgrade --to edge`
+Press **5** (Update home-ci) in the menu, or type `upgrade`. home-ci
+downloads the newest release, checks it against `SHA256SUMS` and installs it. `upgrade --to edge`
 installs the newest build of `main`, for tests.
 
 ## Remove home-ci

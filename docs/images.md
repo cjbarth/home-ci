@@ -93,10 +93,10 @@ home-ci rebuilds each image every 5 weeks, at night, to get the updates.
   fails, home-ci tries again after 6 hours or more.
 - A build that stops making progress for one hour fails.
 
-Commands:
+Press **1** (Manage images) in the main menu. Commands:
 
-- `check-updates` (menu **2**): compares each image with its source. It
+- `check-updates` (Manage images, **2**): compares each image with its source. It
   downloads no image.
-- `refresh-due` (menu **3**): rebuilds the images with a new source, a
+- `refresh-due` (offered after Manage images, **2**): rebuilds the images with a new source, a
   changed recipe or a rebuild that is due.
-- `refresh IMAGE` (menu **4**): rebuilds one image now.
+- `refresh IMAGE` (Manage images, **3**): rebuilds one image now.

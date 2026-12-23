@@ -82,15 +82,17 @@ Do these steps at the host. To use SSH, read
 2. **Open the menu.** Type `~\home-ci.exe` on the PC or `~/home-ci` on the
    Mac. This works in all folders. On the PC, you can also double-click
    `home-ci.exe` in your home folder.
-3. **Connect to GitHub.** Select **5** and answer the questions. Your
-   browser opens GitHub. Select **Create GitHub App**. Then install the App
-   on your repositories. On your second host, select **5** and answer `y`.
+3. **Connect to GitHub.** Press **3** (Configuration), then **1** (GitHub
+   connection). Answer the questions. Your browser opens GitHub. Select
+   **Create GitHub App**. Then install the App on your repositories. On
+   your second host, press **3**, then **1**, and answer `y`.
    home-ci tells you what to do. For more, read
    [GitHub App](docs/github-app.md).
-4. **Build the images.** Select **1**. The first build takes hours. You can
-   use the computer during the build.
+4. **Build the images.** Press **1** (Manage images), then **1** (Build
+   missing images). The first build takes hours. You can use the computer
+   during the build.
    - The PC turns on Hyper-V and tells you to restart. Restart the PC, open
-     the menu again and select **1** again.
+     the menu again and press **1**, then **1** again.
    - The Mac asks for your password two times.
 
    After the build, home-ci starts. It starts again each time that the
@@ -112,8 +114,12 @@ Do these steps at the host. To use SSH, read
    On a Mac, use the label `home-ci-ubuntu-arm64`. The job starts in less
    than one minute.
 
-The menu shows the status of the host and the next step. `--help` shows
-all the commands.
+The menu shows the status of the host and the next step. Press a menu
+number without Enter. Press **0** or **h** to go back, or **q** to quit.
+Type text and press Enter when the prompt asks for a name, a path, or a
+list of images.
+Detailed status, storage requirements and logs are under **4** (Status
+and logs). `--help` shows all the commands.
 
 > **Warning:** Read [Security](docs/security.md) before you use home-ci for
 > a public repository. Anyone can open a pull request.

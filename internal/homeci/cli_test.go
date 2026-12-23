@@ -252,7 +252,7 @@ func TestCreateAppRunsOnAComputerThatIsNotAHost(t *testing.T) {
 	if code != 0 || str(github, "app_id") != "42" || strings.Join(stringList(github["owners"]), ",") != "octo,friend" ||
 		!strings.Contains(flat, "This computer does not run jobs. On each computer that does: 1. Open the App's "+
 			"settings in a browser there: https://github.com/settings/apps/home-ci") ||
-		!strings.Contains(flat, "choose 5 and answer y. 4. Enter the App ID 42") ||
+		!strings.Contains(flat, "choose 3, then 1, and answer y. 4. Enter the App ID 42") ||
 		!strings.Contains(flat, "for this computer only, in "+filepath.Join(root, "github-app.pem")) ||
 		!strings.Contains(flat, "configure-github --app-id 42 --private-key FILE --owner octo --owner friend") ||
 		!strings.Contains(flat, "## Send this link to the owner of friend https://github.com/apps/home-ci/installations/new") ||
@@ -343,11 +343,11 @@ func guideTest(t *testing.T, records map[string]Record, extra map[string][]strin
 func TestTheStepsLeadFromNothingToReady(t *testing.T) {
 	github := Record{"github": map[string]any{"app_id": "1", "owners": []any{"octo"}}}
 	nothing := nextSteps(guideTest(t, nil, nil), Record{}, "Not installed")
-	if len(nothing) != 2 || !strings.Contains(nothing[0], "create-app") || !strings.Contains(nothing[1], "choose 1 in the menu") {
+	if len(nothing) != 2 || !strings.Contains(nothing[0], "create-app") || !strings.Contains(nothing[1], "choose 1 (Manage images)") {
 		t.Fatalf("steps %q", nothing)
 	}
 	images := guideTest(t, map[string]Record{"ubuntu-x64": {"name": "hc-base-ubuntu-x64-1", "os": "linux"}}, nil)
-	for state, want := range map[string]string{"Ready": "start", "Not installed": "install"} {
+	for state, want := range map[string]string{"Ready": "start", "Not installed": "start"} {
 		if steps := nextSteps(images, github, state); !strings.Contains(steps[0], want) {
 			t.Fatalf("%s: %q", state, steps)
 		}

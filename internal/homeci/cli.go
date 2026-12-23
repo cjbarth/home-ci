@@ -755,7 +755,7 @@ func runCreateApp(o *options, root string, settings Record, settingsFile string,
 	fmt.Println(items(true, "Open the App's settings in a browser there: "+settingsPage,
 		"Select Credentials, then the Key pairs tab, and make a new key. The browser downloads a key for "+
 			"that computer.",
-		"In home-ci's menu there, choose 5 and answer y.",
+		"In home-ci's menu there, choose 3, then 1, and answer y.",
 		fmt.Sprintf("Enter the App ID %d, the downloaded key file, and these accounts: %s", made.ID,
 			strings.Join(owners, " "))))
 	fmt.Println("\n" + wrap("Each computer has its own key. Never copy a key to another computer or send it to "+
@@ -982,7 +982,11 @@ func runCommand(o *options) (int, error) {
 		if err := secureRoot(root); err != nil {
 			return 1, err
 		}
-		return 0, (&menu{ctl: ctl, in: bufio.NewReader(os.Stdin), out: os.Stdout}).configureIOS(client)
+		err := newMenu(ctl).configureIOS(client)
+		if errors.Is(err, errEndOfInput) {
+			return 0, nil
+		}
+		return 0, err
 	}
 	// These build images or check their sources, with the host's tools.
 	switch o.action {
@@ -1024,6 +1028,9 @@ func runCommand(o *options) (int, error) {
 		fmt.Printf("The controller stops after its current job. To start it again: %s\n", command("start"))
 		return 0, nil
 	case "start":
+		if err := ensureControllerInstalled(ctl, serviceState(), installService); err != nil {
+			return 1, err
+		}
 		if err := removeFile(ctl.DrainFile); err != nil {
 			return 1, err
 		}

@@ -1,6 +1,7 @@
 package homeci
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -73,26 +74,41 @@ func (m *menu) configureIOS(github *GitHub) error {
 		for _, line := range iosStatusLines(root) {
 			fmt.Fprintln(m.out, line)
 		}
-		fmt.Fprintln(m.out, "\n1. Install xtool and sign in to Apple\n2. Add a deployment\n3. Remove a deployment\n4. Show workflow example\n5. Show one-time setup instructions\n0. Back")
+		fmt.Fprintln(m.out, "\n1. Install xtool and sign in to Apple\n2. Add a deployment\n3. Remove a deployment\n4. Show workflow example\n5. Show one-time setup instructions\n0. Back (h)")
 		if len(rules) == 0 && !exists(iosBinary(root)) {
 			fmt.Fprintln(m.out, "Start with 1. The standalone xtool CLI is not installed.")
 		}
-		choice, err := m.input("Select: ")
+		choice, err := m.selectKey()
 		if err != nil {
 			return err
 		}
 		switch choice {
-		case "0", "":
+		case "0", "h", "":
 			return nil
 		case "1":
 			if err := m.setupIOS(); err != nil {
+				if errors.Is(err, errEndOfInput) {
+					return err
+				}
 				fmt.Fprintln(m.out, "iOS setup: "+err.Error())
+			}
+			if err := m.pause(); err != nil {
+				return err
 			}
 		case "5":
 			fmt.Fprint(m.out, iosSetupGuide)
+			if err := m.pause(); err != nil {
+				return err
+			}
 		case "2":
 			if err := m.addIOSDeployment(github, rules); err != nil {
+				if errors.Is(err, errEndOfInput) {
+					return err
+				}
 				fmt.Fprintln(m.out, "iOS deployment: "+err.Error())
+			}
+			if err := m.pause(); err != nil {
+				return err
 			}
 		case "3":
 			if len(rules) == 0 {
@@ -148,6 +164,9 @@ func (m *menu) configureIOS(github *GitHub) error {
 				}
 			}
 			fmt.Fprintln(m.out, iosWorkflowExample(artifact))
+			if err := m.pause(); err != nil {
+				return err
+			}
 		default:
 			fmt.Fprintln(m.out, "Invalid selection.")
 		}
@@ -185,7 +204,7 @@ func (m *menu) setupIOS() error {
 func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
 	root := m.ctl.Root
 	if github == nil {
-		return fmt.Errorf("connect this Mac to GitHub first (option 5 in the main menu)")
+		return fmt.Errorf("connect this Mac to GitHub first (Configuration > GitHub connection)")
 	}
 	binary := iosBinary(root)
 	if !hostXToolBuild().installed(binary) {
@@ -258,7 +277,7 @@ func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
 	}
 	fmt.Fprintln(m.out, "\nDeployment enabled. The controller reads it on its next idle poll. Make sure it is running.")
 	fmt.Fprintln(m.out, iosWorkflowExample(rule.Artifact))
-	fmt.Fprintln(m.out, wrap("Push to the chosen branch or run the workflow there. Read the iOS deployment status in the main menu. If installation fails, follow the message and read controller.log. No image rebuild is necessary."))
+	fmt.Fprintln(m.out, wrap("Push to the chosen branch or run the workflow there. Read deployment status under Status and logs. If installation fails, follow the message and read controller.log. No image rebuild is necessary."))
 	return nil
 }
 

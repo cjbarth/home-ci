@@ -16,7 +16,7 @@ app store, a paid Apple developer account for a basic app, or a new VM image.
    controller. If this is an existing host, upgrade home-ci first. The
    boot service must run the version that includes iOS deployment. Check
    `status` for the installed version.
-2. Select **11. Set up iOS app deployment (experimental)** in the menu,
+2. Press **3** (Configuration), then **2** (App deployments) in the Mac menu,
    or type `configure-ios`. Select **1. Install xtool and sign in to Apple**.
    Home-ci downloads the pinned xtool 1.26.0 source, checks its revision,
    builds the standalone CLI and installs it. It reuses the installed
@@ -116,10 +116,10 @@ An install already in progress can take up to five minutes. The download
 can also take up to five minutes. The controller starts no other job until
 the attempt ends. It checks for jobs again before the next deployment.
 
-The main menu and `status` report each deployment's latest result. Select
-**8. View logs**, then `controller.log`, for the xtool output. Select
-**11**, then **3. Remove a deployment**, to stop future installations to
-that device from that workflow. An installation in progress can finish.
+The main menu and `status` report each deployment's latest result. Press
+**4** (Status and logs), then **2** (View logs). Select `controller.log`
+for the xtool output. Press **3**, then **2**, then **3** (Remove a
+deployment), to stop future installations to that device from that workflow. An installation in progress can finish.
 
 ## If it fails
 
@@ -128,7 +128,7 @@ that device from that workflow. An installation in progress can finish.
 - **xtool setup failed:** Read the error. If the Apple tools are missing or
   too old, install or update them, then select option 1 again. Home-ci
   discards an incomplete build and keeps any previous installed binary.
-- **Apple login expired:** Select **11**, then **1** and sign in again.
+- **Apple login expired:** Press **3**, then **2**, then **1** and sign in again.
 - **Certificate approval required:** The service never approves revocation
   of a signing certificate. Review the reason in `controller.log`. Use
   the same Apple ID and xtool CLI in an interactive terminal if you want
