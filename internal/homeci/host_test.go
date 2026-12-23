@@ -3,12 +3,14 @@ package homeci
 // What prepareHost checks and installs on each host.
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type windowsPrepare struct {
@@ -172,5 +174,134 @@ func TestSoftnetGetsItsSetuidBitFromSudo(t *testing.T) {
 	softnet, _ := filepath.EvalSymlinks(m.softnet)
 	if calls := m.run(macFormulas, false); !slices.Contains(calls, "sudo chmod u+s "+softnet) {
 		t.Fatalf("calls %q", calls)
+	}
+}
+
+func TestSwiftCanBuildXTool(t *testing.T) {
+	for _, tc := range []struct {
+		output string
+		want   bool
+	}{
+		{"Apple Swift version 6.1.2 (swiftlang-6.1.2)", false},
+		{"Apple Swift version 6.2 (swiftlang-6.2)", true},
+		{"Swift version 6.10.1", true},
+		{"Swift version 7.0", true},
+		{"", false},
+	} {
+		if got := swiftCanBuildXTool(tc.output); got != tc.want {
+			t.Errorf("%q: got %v", tc.output, got)
+		}
+	}
+}
+
+func TestInstallXTool(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Mac host install")
+	}
+	for _, tc := range []struct {
+		name, swift, revision  string
+		failBuild, badVersion  bool
+		wantClones, wantBuilds int
+		wantErr                bool
+	}{
+		{"success", "Swift version 6.2", xtoolRevision, false, false, 1, 1, false},
+		{"old tools", "Swift version 6.1", xtoolRevision, false, false, 0, 0, true},
+		{"wrong source", "Swift version 6.2", "wrong", false, false, 1, 0, true},
+		{"build failure", "Swift version 6.2", xtoolRevision, true, false, 1, 1, true},
+		{"wrong binary version", "Swift version 6.2", xtoolRevision, false, true, 1, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			binary := iosBinary(root)
+			if err := os.MkdirAll(filepath.Dir(binary), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(binary, []byte("xtool old"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			clones, builds := 0, 0
+			var source, binPath string
+			b := xtoolBuild{
+				read: func(env []string, name string, args ...string) (string, error) {
+					switch name {
+					case "xcode-select":
+						return "/Library/Developer/CommandLineTools", nil
+					case "git":
+						return tc.revision + "\n", nil
+					case "swift":
+						if slices.Equal(args, []string{"--version"}) {
+							return tc.swift, nil
+						}
+						if !slices.Equal(args, []string{"build", "--package-path", source, "-c", "release", "--show-bin-path"}) {
+							t.Fatalf("unexpected Swift args: %v", args)
+						}
+						return binPath + "\n", nil
+					default:
+						data, err := os.ReadFile(name)
+						return string(data), err
+					}
+				},
+				show: func(_ time.Duration, env []string, name string, args ...string) error {
+					switch name {
+					case "git":
+						clones++
+						source = args[len(args)-1]
+						if !slices.Equal(args, []string{"clone", "--depth", "1", "--branch", xtoolVersion, xtoolRepository, source}) {
+							t.Fatalf("unexpected clone: %v", args)
+						}
+						return os.MkdirAll(source, 0o700)
+					case "swift":
+						builds++
+						if !slices.Contains(env, "XTOOL_VERSION="+xtoolVersion) || !slices.Contains(env, "XTL_SYSTEM_LIBRARIES=0") {
+							t.Fatal("build environment missing")
+						}
+						if !slices.Equal(args, []string{"build", "--package-path", source, "-c", "release", "--product", "xtool"}) {
+							t.Fatalf("unexpected build: %v", args)
+						}
+						if tc.failBuild {
+							return errors.New("build failed")
+						}
+						binPath = filepath.Join(source, "build-bin")
+						if err := os.MkdirAll(binPath, 0o700); err != nil {
+							return err
+						}
+						version := "xtool " + xtoolVersion
+						if tc.badVersion {
+							version = "xtool wrong"
+						}
+						return os.WriteFile(filepath.Join(binPath, "xtool"), []byte(version), 0o600)
+					default:
+						t.Fatalf("unexpected command: %s", name)
+						return nil
+					}
+				},
+			}
+			err := b.install(root)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			want := "xtool " + xtoolVersion
+			if tc.wantErr {
+				want = "xtool old"
+			}
+			got, err := os.ReadFile(binary)
+			if err != nil || string(got) != want {
+				t.Fatalf("installed: %q, %v", got, err)
+			}
+			if !tc.wantErr {
+				if err := b.install(root); err != nil {
+					t.Fatal(err)
+				}
+				if info, err := os.Stat(binary); err != nil || info.Mode().Perm() != 0o755 {
+					t.Fatalf("wrong installed mode: %v, %v", info, err)
+				}
+			}
+			if clones != tc.wantClones || builds != tc.wantBuilds {
+				t.Fatalf("clones=%d builds=%d", clones, builds)
+			}
+			if files, err := os.ReadDir(filepath.Dir(binary)); err != nil || len(files) != 1 {
+				t.Fatalf("build files not cleaned up: %v, %v", files, err)
+			}
+		})
 	}
 }

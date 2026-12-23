@@ -226,7 +226,7 @@ func TestIOSDeploymentRetriesAndRemembersAcrossRestart(t *testing.T) {
 }
 
 func TestIOSSetupInstructionsUseStandaloneCLI(t *testing.T) {
-	for _, fragment := range []string{"swift build -c release --product xtool", "auth login --mode password", "devices --network --no-wait", "log out of the Mac desktop", "Developer Mode"} {
+	for _, fragment := range []string{"Install xtool and sign in to Apple", "downloads, checks, builds and installs", "Home-ci checks for devices on Wi-Fi", "log out of the Mac desktop", "Developer Mode"} {
 		if !strings.Contains(iosSetupGuide, fragment) {
 			t.Errorf("missing %q", fragment)
 		}

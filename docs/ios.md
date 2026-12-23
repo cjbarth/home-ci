@@ -17,14 +17,17 @@ app store, a paid Apple developer account for a basic app, or a new VM image.
    boot service must run the version that includes iOS deployment. Check
    `status` for the installed version.
 2. Select **11. Set up iOS app deployment (experimental)** in the menu,
-   or type `configure-ios`. Select **1. Show one-time setup instructions**.
-   Follow the instructions in order. They tell you how to:
-   - Build the standalone xtool 1.26.0 CLI with Swift 6.2 or later.
-   - Pair the unlocked device with Finder over USB. Select **Show this
-     [device] when on Wi-Fi** and unplug the cable.
-   - Sign in to Apple with `xtool auth login --mode password`. Enter the
-     two-factor authentication code. Select your development team.
-   - Confirm that xtool sees the device over Wi-Fi.
+   or type `configure-ios`. Select **1. Install xtool and sign in to Apple**.
+   Home-ci downloads the pinned xtool 1.26.0 source, checks its revision,
+   builds the standalone CLI and installs it. It reuses the installed
+   version on later runs. You do not need to build xtool manually.
+   If home-ci reports that Swift 6.2 or later is missing, install or update
+   Apple's command-line tools or Xcode, then select 1 again.
+   Sign in to Apple when asked. Enter the two-factor authentication code
+   and select your development team.
+   Pair the unlocked device with Finder over USB. Select **Show this
+   [device] when on Wi-Fi** and unplug the cable. Option **5. Show one-time
+   setup instructions** has the full pairing and Developer Mode steps.
 3. Select **2. Add a deployment**. Select the device. Enter the repository,
    the workflow filename (not the workflow's display name), the branch and
    the Actions artifact name. Confirm the deployment. Select only a
@@ -122,9 +125,10 @@ that device from that workflow. An installation in progress can finish.
 
 - **No device on Wi-Fi:** Unlock the device. Make sure both computers are
   on the same local network. Repeat the USB pairing and Wi-Fi option.
-- **Apple login expired:** Run `~/.home-ci/ios/xtool auth login --mode password`
-  as the same Mac user. Do not use `sudo`. Read the Apple authentication
-  status with `~/.home-ci/ios/xtool auth status`.
+- **xtool setup failed:** Read the error. If the Apple tools are missing or
+  too old, install or update them, then select option 1 again. Home-ci
+  discards an incomplete build and keeps any previous installed binary.
+- **Apple login expired:** Select **11**, then **1** and sign in again.
 - **Certificate approval required:** The service never approves revocation
   of a signing certificate. Review the reason in `controller.log`. Use
   the same Apple ID and xtool CLI in an interactive terminal if you want

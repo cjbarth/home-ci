@@ -14,25 +14,21 @@ It runs xtool on this Mac, not in a VM. It signs the app and installs it
 on a paired device over Wi-Fi. A VPN and an app on the device are not needed.
 The Mac must stay awake. The device can need to be unlocked.
 
-1. Build the standalone xtool CLI on this Mac. Do not use the xtool Mac app
-   or its Homebrew cask: those use the graphical user's Keychain. This
-   feature uses the standalone CLI's file-based credentials. Do not use sudo.
-   Type these commands in Terminal (Swift 6.2 or later is necessary).
+1. Select 1, Install xtool and sign in to Apple, in this menu.
+   Home-ci downloads, checks, builds and installs the standalone xtool CLI.
+   It reuses the installed version on later runs. The first build can take
+   several minutes. Do not use sudo or the xtool Mac app.
+   Swift 6.2 or later is necessary. If home-ci reports that the command-line
+   tools are missing, type xcode-select --install and complete the installer.
+   If Swift is too old, update the command-line tools or Xcode first.
+   Then select 1 again.
 
-   swift --version
-
-   If Swift is missing, type xcode-select --install and complete the installer.
-   If it is too old, update the command-line tools or Xcode first.
-
-   mkdir -p "$HOME/.home-ci/ios"
-   git clone --depth 1 --branch 1.26.0 https://github.com/xtool-org/xtool.git "$HOME/.home-ci/ios/source"
-   cd "$HOME/.home-ci/ios/source"
-   swift build -c release --product xtool
-   install -m 755 "$(swift build -c release --show-bin-path)/xtool" "$HOME/.home-ci/ios/xtool"
-   "$HOME/.home-ci/ios/xtool" --version
-
-   If the source folder exists from a failed build, go to that folder and
-   repeat the build and install commands instead of cloning again.
+   Use a separate Apple ID for development. A free account is sufficient
+   for basic apps; it has app and signing-expiry limits. xtool's password
+   authentication uses an unofficial Apple API and a third-party anisette
+   service. Do not put your Apple password or signing keys in GitHub.
+   Type the Apple ID, password and 2FA code when asked. Select your team.
+   Select 1 again to sign in if the Apple authentication session expires.
 
 2. Connect the iPhone or iPad to this Mac with a USB cable. Unlock it.
    Select Trust on the device. In Finder, select the device under Locations.
@@ -42,20 +38,8 @@ The Mac must stay awake. The device can need to be unlocked.
    if available. Restart the device and confirm. If the option is absent,
    try the first development app install, then follow the on-device prompts.
 
-3. Use a separate Apple ID for development. A free account is sufficient
-   for basic apps; it has app and signing-expiry limits. xtool's password
-   authentication uses an unofficial Apple API and a third-party anisette
-   service. Do not put your Apple password or signing keys in GitHub.
-
-   "$HOME/.home-ci/ios/xtool" auth login --mode password
-
-   Type the Apple ID, password and 2FA code when asked. Select your team.
-   Run this command again if the Apple authentication session expires.
-
-   "$HOME/.home-ci/ios/xtool" devices --network --no-wait
-
-   Make sure that the device appears while the USB cable is disconnected.
-   Return to this menu and add a deployment for the device.
+3. Select 2, Add a deployment. Home-ci checks for devices on Wi-Fi.
+   Select your device and the workflow that builds your app.
 
 4. In the workflow that builds the iOS app, upload an IPA with the artifact
    name that you select here. The ZIP created by upload-artifact must have
@@ -89,7 +73,7 @@ func (m *menu) configureIOS(github *GitHub) error {
 		for _, line := range iosStatusLines(root) {
 			fmt.Fprintln(m.out, line)
 		}
-		fmt.Fprintln(m.out, "\n1. Show one-time setup instructions\n2. Add a deployment\n3. Remove a deployment\n4. Show workflow example\n0. Back")
+		fmt.Fprintln(m.out, "\n1. Install xtool and sign in to Apple\n2. Add a deployment\n3. Remove a deployment\n4. Show workflow example\n5. Show one-time setup instructions\n0. Back")
 		if len(rules) == 0 && !exists(iosBinary(root)) {
 			fmt.Fprintln(m.out, "Start with 1. The standalone xtool CLI is not installed.")
 		}
@@ -101,6 +85,10 @@ func (m *menu) configureIOS(github *GitHub) error {
 		case "0", "":
 			return nil
 		case "1":
+			if err := m.setupIOS(); err != nil {
+				fmt.Fprintln(m.out, "iOS setup: "+err.Error())
+			}
+		case "5":
 			fmt.Fprint(m.out, iosSetupGuide)
 		case "2":
 			if err := m.addIOSDeployment(github, rules); err != nil {
@@ -166,18 +154,46 @@ func (m *menu) configureIOS(github *GitHub) error {
 	}
 }
 
+func (m *menu) setupIOS() error {
+	b := hostXToolBuild()
+	binary := iosBinary(m.ctl.Root)
+	if !b.installed(binary) {
+		fmt.Fprintln(m.out, wrap("Home-ci will download and build the standalone xtool "+xtoolVersion+" CLI on this Mac. The build can take several minutes. It does not install the xtool Mac app or change your VM images."))
+		confirm, err := m.yes("Build and install xtool now?")
+		if err != nil || !confirm {
+			return err
+		}
+		if err := b.install(m.ctl.Root); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(m.out, "xtool "+xtoolVersion+" is installed.")
+	fmt.Fprintln(m.out, wrap("Use a separate Apple ID for development. xtool uses an unofficial Apple API and a third-party anisette service. Enter your credentials and two-factor code when xtool asks. Select your development team. If you are already signed in, you can skip this step."))
+	confirm, err := m.yes("Sign in to Apple now?")
+	if err != nil {
+		return err
+	}
+	if confirm {
+		if err := run(binary, "auth", "login", "--mode", "password"); err != nil {
+			return err
+		}
+	}
+	fmt.Fprint(m.out, iosSetupGuide)
+	return nil
+}
+
 func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
 	root := m.ctl.Root
 	if github == nil {
 		return fmt.Errorf("connect this Mac to GitHub first (option 5 in the main menu)")
 	}
 	binary := iosBinary(root)
-	if !exists(binary) {
-		return fmt.Errorf("select 1 and install the standalone xtool CLI first")
+	if !hostXToolBuild().installed(binary) {
+		return fmt.Errorf("select 1 to install the standalone xtool CLI first")
 	}
 	out, err := runTool(15*time.Second, nil, nil, binary, "auth", "status")
 	if err != nil || !strings.Contains(out, "Logged in.") {
-		return fmt.Errorf("sign in with %s auth login --mode password (step 3 in the instructions)", binary)
+		return fmt.Errorf("select 1 to sign in to Apple")
 	}
 	out, err = runTool(30*time.Second, nil, nil, binary, "devices", "--network", "--no-wait")
 	if err != nil {
@@ -197,7 +213,7 @@ func (m *menu) addIOSDeployment(github *GitHub, rules []IOSDeployment) error {
 		}
 	}
 	if len(names) == 0 {
-		return fmt.Errorf("no devices on Wi-Fi; unlock the device and follow step 2 in the instructions")
+		return fmt.Errorf("no devices on Wi-Fi; unlock the device and follow step 2 in the instructions (option 5)")
 	}
 	fmt.Fprintln(m.out, "Select the device to deploy to:")
 	chosen, err := m.choose(names, false)
