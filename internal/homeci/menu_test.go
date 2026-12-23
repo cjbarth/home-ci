@@ -176,6 +176,9 @@ func TestSingleChoiceUsesPagesAndVimKeys(t *testing.T) {
 		{"j1", "log-10"},
 		{"jj2", "log-20"},
 		{"jjk9", "log-18"},
+		{"+=2", "log-20"},
+		{"=+\u002d9", "log-18"},
+		{"+-1", "log-01"},
 		{"jkh", ""},
 		{"j0", ""},
 	} {

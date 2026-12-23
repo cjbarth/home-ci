@@ -92,10 +92,10 @@ func (m *menu) chooseOne(items []string) ([]string, error) {
 			fmt.Fprintf(m.out, "%d. %s\n", i+1, item)
 		}
 		if end < len(items) {
-			fmt.Fprintln(m.out, "j. Next page")
+			fmt.Fprintln(m.out, "j / + / =  Next page")
 		}
 		if start > 0 {
-			fmt.Fprintln(m.out, "k. Previous page")
+			fmt.Fprintln(m.out, "k / -      Previous page")
 		}
 		fmt.Fprintln(m.out, "0. Back (h)")
 		choice, err := m.selectKey()
@@ -105,12 +105,12 @@ func (m *menu) chooseOne(items []string) ([]string, error) {
 		switch strings.ToLower(choice) {
 		case "0", "h":
 			return nil, nil
-		case "j":
+		case "j", "+", "=":
 			if end < len(items) {
 				start = end
 				continue
 			}
-		case "k":
+		case "k", "-":
 			if start > 0 {
 				start -= pageSize
 				continue
