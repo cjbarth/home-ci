@@ -6,6 +6,9 @@
 # Tools go into mise's system directory, where the jobs of this base find
 # them. mise has no android-ndk: the SDK manager installs that one into the
 # Android SDK.
+# HOMECI_XCODE is the version of a macOS image's one Xcode. A recorded xcode
+# gets that version, because its platforms can come from jobs of an older image,
+# and the download of another Xcode needs an Apple ID.
 # It runs as the job user, which must own what it installs: rustup keeps
 # toolchains for each user, Flutter writes into its own SDK, and Homebrew
 # refuses root. The package managers that need root get it with sudo.
@@ -21,6 +24,7 @@ while IFS= read -r entry; do
   case "$entry" in
     "package "*) packages+=("${entry#package }") ;;
     android-ndk@*) ndks="$ndks ${entry#*@}" ;;
+    xcode@* | "xcode["*"]@"*) tools+=("${entry%@*}@${HOMECI_XCODE:-${entry##*@}}") ;;
     *) tools+=("$entry") ;;
   esac
 done < "$1"

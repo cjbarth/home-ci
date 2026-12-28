@@ -23,6 +23,9 @@ status base-step xcode
 xcodebuild -license accept
 xcodebuild -runFirstLaunch
 as_user xcodebuild -version
+# With three numbers, as mise-xcode names a release: 27.3 is 27.3.0.
+xcode="$(as_user xcodebuild -version | awk 'NR == 1 { split($2, v, "."); printf "%d.%d.%d", v[1], v[2], v[3] }')"
+status "base-step xcode: $xcode"
 as_user xcrun --sdk macosx --show-sdk-version
 
 status base-step platforms
@@ -43,10 +46,13 @@ done
 
 status base-step mise
 as_user brew install mise
+# mise's registry has no xcode, so a recorded one needs its plugin to bake.
+as_user mise plugins install xcode https://github.com/qasim/mise-xcode ||
+  status "base-step mise: the xcode plugin did not install"
 
 status base-step tools
 install -d -o "$user" -g staff /usr/local/share/mise
-baked="$(as_user bash "$src/bake-tools.sh" "$src/tools.txt")"
+baked="$(as_user env HOMECI_XCODE="$xcode" bash "$src/bake-tools.sh" "$src/tools.txt")"
 while read -r line; do status "base-step tools: $line"; done <<< "$baked"
 
 status base-step setup
@@ -73,7 +79,7 @@ status base-step agent
 # environment. Many tools, CocoaPods among them, need a UTF-8 locale.
 mkdir -p /etc/homeci
 printf '%s\n' "PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-  "LANG=en_US.UTF-8" > /etc/homeci/runner.env
+  "LANG=en_US.UTF-8" "HOMECI_XCODE=$xcode" > /etc/homeci/runner.env
 install -d -m 0755 /usr/local/libexec
 install -m 0755 "$src/homeci-status.sh" /usr/local/libexec/homeci-status.sh
 install -m 0755 "$src/job-agent.sh" /usr/local/libexec/homeci-job

@@ -25,7 +25,8 @@ mise config.
 - **macOS** is Cirrus Labs' image with the newest Xcode, and the iOS,
   watchOS and tvOS platforms. Jobs run as `admin`, with `sudo`. visionOS is
   not in the image. To add it, use a `setup` script that runs
-  `sudo -u "$HOMECI_JOB_USER" -H xcodebuild -downloadPlatform visionOS`.
+  `sudo -u "$HOMECI_JOB_USER" -H xcodebuild -downloadPlatform visionOS`, or
+  name it in the repository's mise config (Xcode platforms and components).
 
 ## Faster jobs with mise
 
@@ -69,6 +70,31 @@ example, `MISE_ENV: test` selects `mise.test.toml` in addition to `mise.toml`.
 The action reads the active configuration and its lockfiles from mise.
 
 The action also works on GitHub's runners.
+
+## Xcode platforms and components
+
+The [mise-xcode](https://github.com/qasim/mise-xcode) plugin, version 2.2.0
+or later, installs the platforms and components that a job needs:
+
+```toml
+[plugins]
+xcode = "https://github.com/qasim/mise-xcode"
+
+[tools.xcode]
+version = "{{ get_env(name='HOMECI_XCODE', default='latest') }}"
+os = ["macos"]
+platforms = ["iOS", "visionOS"]
+components = ["metalToolchain"]
+```
+
+The next rebuild adds them to the image. You need no Apple ID.
+
+Copy the `version` line as it is. The image sets `HOMECI_XCODE` to the version
+of its Xcode, so the config stays correct when a rebuild gets a newer Xcode. On
+other computers, the line selects the latest Xcode.
+
+Do not write a version number. The image has only one Xcode. The plugin must
+download any other version, and that needs an Apple ID, so the job fails.
 
 ## Baked tools and packages
 

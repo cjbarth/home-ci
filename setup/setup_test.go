@@ -86,7 +86,7 @@ func fakeMise(here string, args []string) int {
 			rust = fmt.Sprintf(`[{"version":"1.100.1","active":true,"installed":true,"source":{"path":%q}},{"version":"stable","active":true,"installed":true,"source":{"path":%q}}]`, source, source)
 		}
 		fmt.Println(`{"jq": ` + active("1.7.1") + `, "github:BurntSushi/ripgrep": ` + active("14.1.1") +
-			`, "rust": ` + rust + `}`)
+			`, "rust": ` + rust + `, "xcode": ` + active("27.3.0") + `}`)
 	case is("tool", "jq"):
 		fmt.Fprintln(os.Stderr, "mise ERROR jq is not known")
 		return 1
@@ -100,6 +100,10 @@ func fakeMise(here string, args []string) int {
 		}
 		if args[1] == "github:BurntSushi/ripgrep" {
 			options["bin_path"], options["os"] = ".", "linux"
+		}
+		if args[1] == "xcode" {
+			options["platforms"], options["components"] = []string{"iOS", "iOS@26.0"}, []string{}
+			options["os"] = []string{"macos"}
 		}
 		info := object{"tool_options": options}
 		if args[1] == "rust" && os.Getenv("INPUT_TEST_MULTIPLE") == "true" {
@@ -206,7 +210,8 @@ func TestMissingPackagesAreAppliedAndEverythingIsReported(t *testing.T) {
 		t.Fatalf("calls %q", run.calls)
 	}
 	want := []string{"HOMECI package apt:libgtk-3-dev", "HOMECI package apt:curl=8.5.0-2ubuntu10",
-		"HOMECI tool jq@1.7.1", `HOMECI tool github:BurntSushi/ripgrep[bin_path="."]@14.1.1`, "HOMECI tool rust@1.100.1"}
+		"HOMECI tool jq@1.7.1", `HOMECI tool github:BurntSushi/ripgrep[bin_path="."]@14.1.1`, "HOMECI tool rust@1.100.1",
+		`HOMECI tool xcode[platforms=["iOS","iOS@26.0"]]@27.3.0`}
 	if !slices.Equal(run.lines, want) {
 		t.Fatalf("lines %q", run.lines)
 	}

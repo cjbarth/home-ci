@@ -104,7 +104,7 @@ func bake(t *testing.T, tools []string) ([]string, []string) {
 		t.Fatal(err)
 	}
 	command := exec.Command("bash", "bake-tools.sh", recorded)
-	command.Env = []string{"PATH=" + folder + ":/usr/bin:/bin"}
+	command.Env = []string{"PATH=" + folder + ":/usr/bin:/bin", "HOMECI_XCODE=27.3.0"}
 	output, err := command.Output()
 	if err != nil {
 		t.Fatalf("bake-tools.sh: %v", err)
@@ -162,5 +162,13 @@ func TestEachPackageInstallsFromItsOwnConfigBeforeTheTools(t *testing.T) {
 	if !slices.Equal(configs, []string{`"apt:missing" = "latest"`, `"apt:curl" = "1:8.5.0-2ubuntu10~24.04"`,
 		`"brew:openssl@3" = "latest"`}) || slices.Index(calls, "install --system jq@1.7.1") < last {
 		t.Fatalf("calls %q", calls)
+	}
+}
+
+func TestXcodeIsBakedWithTheVersionOfTheImage(t *testing.T) {
+	output, _ := bake(t, []string{`xcode[platforms=["iOS","iOS@26.0"]]@27.2.0`, "xcodegen@2.44.1", "xcode@27.2.0"})
+	if !slices.Equal(output, []string{`baked xcode[platforms=["iOS","iOS@26.0"]]@27.3.0`, "baked xcodegen@2.44.1",
+		"baked xcode@27.3.0"}) {
+		t.Fatalf("%q", output)
 	}
 }
