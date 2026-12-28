@@ -111,8 +111,8 @@ function formatOptions(options, tool) {
     .map(([name, value]) => [name, tool === "rust" && ["targets", "components"].includes(name)
       && Array.isArray(value) && value.every((item) => typeof item === "string") ? value.join(",") : value])
     .filter(([name, value]) => (tool !== "rust" || ["profile", "components", "targets"].includes(name))
-      && !PLACEMENT_OPTIONS.has(name) && ["string", "number", "boolean"].includes(typeof value)
-      && value !== "")
+      && !PLACEMENT_OPTIONS.has(name)
+      && (["string", "number", "boolean"].includes(typeof value) || Array.isArray(value)) && value.length !== 0)
     .map(([name, value]) => `${name}=${JSON.stringify(value)}`);
   return pairs.length ? `[${pairs.join(",")}]` : "";
 }
